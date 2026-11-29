@@ -1,5 +1,5 @@
-# permapath.link: serves the current editor from Arweave. Replaces the legacy
-# gateway (legacy/worker), so the name and routes match it.
+# permapath.link: redirects pages to the editor's new address and keeps /api/*.
+# Replaced the legacy gateway (legacy/worker), so the name and routes match it.
 # Deploy: cd worker && npx wrangler deploy   (needs CLOUDFLARE_API_TOKEN)
 name = "permapath-gateway"
 main = "src/index.js"

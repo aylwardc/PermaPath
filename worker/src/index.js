@@ -1,11 +1,12 @@
-// permapath.link: serves the current editor from Arweave under one stable
-// origin. Each editor deploy is a new Arweave TX, i.e. a new origin when
-// visited directly, which would stop password managers autofilling keys and
-// drop the editor's local state. QR codes never point here.
-// EDITOR_TX is set by `node scripts/deploy.mjs editor`.
-export const EDITOR_TX = 'P8uXT5Mk0KdGNlUi5pBqTl784ZHUd49jH2HzWBUD6_M';
-// Tried in order. arweave.net may refuse requests from Cloudflare Workers, so
-// fall back to other gateways that serve path manifests.
+// permapath.link: the editor has moved to EDITOR_URL, so every page here
+// redirects there (query kept, so draft, edit and setup links still open the
+// right form). /api/* is still served: installed copies of the command line
+// tool and MCP server, and printed codes with scan counting on, use it.
+// QR codes never point here (they point at arweave.net).
+export const EDITOR_URL = 'https://tools.christopheraylward.com/permapath/';
+const REDIRECT_CACHE = 'public, max-age=86400';
+// For /api/raw. Tried in order: arweave.net may refuse requests from
+// Cloudflare Workers, so fall back to other gateways.
 const GATEWAYS = ['https://arweave.net', 'https://turbo-gateway.com', 'https://ardrive.net'];
 const GATEWAY_TIMEOUT_MS = 8000;
 
@@ -128,12 +129,8 @@ async function scans(url, request, env) {
 }
 
 // ---------- feature suggestions ----------
-// POST /api/suggest { text, email?, source? } from the website form, AI
-// assistants (pre-filled link, MCP tool) and the CLI. Kept privately in a
-// Durable Object; goodspeed fetches new ones (GET /api/suggestions with the
-// SUGGEST_ADMIN_KEY secret) and emails them to Chris. Never public.
-const SUGGEST_MAX = 2000;
-const SOURCES = new Set(['website', 'ai', 'mcp', 'cli']);
+// Closed: POST /api/suggest answers 410. The SuggestionBox Durable Object stays
+// (removing a class needs a migration) so the admin can still read what was sent.
 const PER_IP_PER_HOUR = 5;
 const PER_DAY = 200;
 
@@ -163,32 +160,15 @@ export class SuggestionBox {
   }
 }
 
-async function sha256Hex(text) {
-  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
-  return [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 async function suggestions(url, request, env) {
-  if (!env?.SUGGESTIONS) return new Response('Suggestions are not configured', { status: 503 });
-  const box = env.SUGGESTIONS.get(env.SUGGESTIONS.idFromName('all'));
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' };
   if (url.pathname === '/api/suggest') {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors, 'access-control-allow-methods': 'POST' } });
     if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { allow: 'POST' } });
-    let body;
-    try { body = await request.json(); } catch { return Response.json({ error: 'Send JSON: { "text": "…" }' }, { status: 400, headers: cors }); }
-    if (body.website) return Response.json({ ok: true }, { headers: cors }); // honeypot field: bots fill it, people never see it
-    const text = String(body.text || '').trim();
-    const email = String(body.email || '').trim().slice(0, 200);
-    if (text.length < 5) return Response.json({ error: 'Tell us a little more (at least a few words).' }, { status: 400, headers: cors });
-    if (text.length > SUGGEST_MAX) return Response.json({ error: `Please keep it under ${SUGGEST_MAX} characters.` }, { status: 400, headers: cors });
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return Response.json({ error: 'That email address doesn’t look right.' }, { status: 400, headers: cors });
-    const source = SOURCES.has(body.source) ? body.source : 'website';
-    // Only a salted hash of the IP is kept, to limit how often one sender can post.
-    const who = await sha256Hex(`${env.SUGGEST_ADMIN_KEY || 'permapath'}|${request.headers.get('cf-connecting-ip') || ''}`);
-    const res = await box.fetch('https://box/add', { method: 'POST', body: JSON.stringify({ text, email, source, who }) });
-    return new Response(res.body, { status: res.status, headers: { 'content-type': 'application/json', ...cors } });
+    return Response.json({ error: 'Suggestions are closed.' }, { status: 410, headers: cors });
   }
+  if (!env?.SUGGESTIONS) return new Response('Suggestions are not configured', { status: 503 });
+  const box = env.SUGGESTIONS.get(env.SUGGESTIONS.idFromName('all'));
   if (url.pathname === '/api/suggestions' && request.method === 'GET') {
     const auth = request.headers.get('authorization') || '';
     if (!env.SUGGEST_ADMIN_KEY || auth !== `Bearer ${env.SUGGEST_ADMIN_KEY}`) return new Response('Not found', { status: 404 });
@@ -216,6 +196,24 @@ async function api(url, request, env) {
   return new Response('Not found', { status: 404 });
 }
 
+// Where an old permapath.link address now lives.
+function newAddress(url) {
+  const path = url.pathname;
+  if (path === '/robots.txt' || path === '/sitemap.xml') return new URL(path, EDITOR_URL).href;
+  if (path === '/suggest.html' || path === '/suggest') return EDITOR_URL; // the page is gone; its query is dropped
+  let rest = path.replace(/^\/+/, '');
+  // The new site serves pages without .html; index.html is the folder itself.
+  if (rest.endsWith('.html')) rest = rest.slice(0, -5).replace(/(^|\/)index$/, '$1');
+  return EDITOR_URL + rest + url.search;
+}
+
+function moved(to, request) {
+  return new Response(request.method === 'HEAD' ? null : `Moved to ${to}\n`, {
+    status: 301,
+    headers: { location: to, 'cache-control': REDIRECT_CACHE, 'content-type': 'text/plain; charset=utf-8' },
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -223,49 +221,18 @@ export default {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
     }
-    if (url.pathname === '/health') {
-      return Response.json({ status: 'ok', editor: EDITOR_TX });
+    // Checked on the address as sent (URL parsing would resolve the dots).
+    const rawPath = request.url.replace(/^[a-z]+:\/\/[^/]*/i, '').split(/[?#]/)[0];
+    if (rawPath.split('/').includes('..')) return new Response('Not found', { status: 404 });
+    if (url.pathname === '/health') return Response.json({ status: 'ok', moved: EDITOR_URL });
+    // Old instructions told AI assistants to download and run this file: never
+    // redirect it to something else.
+    if (url.pathname === '/cli.mjs') {
+      return new Response(request.method === 'HEAD' ? null : `The PermaPath command line tool is no longer maintained. The editor is at ${EDITOR_URL}\n`, {
+        status: 410,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': REDIRECT_CACHE },
+      });
     }
-    const path = url.pathname.replace(/^\/+/, '');
-    if (path.split('/').includes('..')) return new Response('Not found', { status: 404 });
-
-    // Content under a TX never changes, so let the edge cache it for a day, but
-    // only successes: a gateway's "not found" for a just-uploaded file must not
-    // stick (on 2026-10-05 cached 404s kept a new editor broken after it was
-    // served). Gateways also fail now and then, so go round them twice.
-    let upstream = null;
-    const failures = [];
-    for (const gateway of [...GATEWAYS, ...GATEWAYS]) {
-      try {
-        const res = await fetch(`${gateway}/${EDITOR_TX}/${path}`, {
-          cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 86400, '300-599': 0 } },
-          signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
-        });
-        if (res.ok) {
-          upstream = res;
-          break;
-        }
-        failures.push(`${new URL(gateway).host} ${res.status}`);
-      } catch (err) {
-        failures.push(`${new URL(gateway).host} ${err.name || 'error'}`);
-      }
-    }
-    if (!upstream) {
-      // arweave.net answers Workers with 403, so a page that doesn't exist reads as
-      // 404s plus 403s. That's "not found" (search engines treat 5xx as a broken
-      // site); never cached, so a file that's just been uploaded isn't stuck missing.
-      const notFound = failures.some((f) => f.endsWith(' 404')) && failures.every((f) => / 40[34]$/.test(f));
-      return new Response(`${notFound ? 'Not found' : 'Arweave gateways failed'}: ${failures.join(', ')}`,
-        { status: notFound ? 404 : 502, headers: { 'cache-control': 'no-store' } });
-    }
-    return new Response(request.method === 'HEAD' ? null : upstream.body, {
-      headers: {
-        'content-type': upstream.headers.get('content-type') || 'application/octet-stream',
-        // Short browser cache, so a new editor deploy shows up within minutes.
-        'cache-control': 'public, max-age=300',
-        'x-content-type-options': 'nosniff',
-        'referrer-policy': 'no-referrer',
-      },
-    });
+    return moved(newAddress(url), request);
   },
 };

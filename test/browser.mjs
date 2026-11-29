@@ -4,14 +4,11 @@
 //   no uploads. LIVE=1 runs them against the real network (uploads cost Turbo
 //   credits or wait for the free fallback); do that before a release.
 //   BROWSER=webkit node test/browser.mjs   → same tests on WebKit (Safari's engine)
-//   WORKER=1 node test/browser.mjs editor  → serve the editor through worker/src/index.js
-//   (real fetch to Arweave) instead of from the local editor/ folder.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium, webkit, devices } from 'playwright';
-import worker from '../worker/src/index.js';
 import { createFakeArweave } from './fake-arweave.mjs';
 import { fetchLinkHistory } from '../editor/links.js';
 import { RESOLVER_TX } from '../editor/config.js';
@@ -25,16 +22,6 @@ function serve(dir) {
     const file = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/\/$/, '/index.html'));
     if (!file.startsWith(dir) || !fs.existsSync(file)) return res.writeHead(404).end();
     res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' }).end(fs.readFileSync(file));
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` })));
-}
-
-// Runs the Cloudflare Worker's fetch handler behind a local HTTP server.
-function serveWorker() {
-  const server = http.createServer(async (req, res) => {
-    const response = await worker.fetch(new Request(`http://127.0.0.1${req.url}`, { method: req.method }));
-    res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(Buffer.from(await response.arrayBuffer()));
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` })));
 }
@@ -263,8 +250,7 @@ if (which === 'all' || which === 'editor') {
     restoreFetch = fake.installNode();
     console.log('(editor tests use a fake Arweave; LIVE=1 for the real network)');
   }
-  const { server, base } = process.env.WORKER ? await serveWorker() : await serve(path.join(root, 'editor'));
-  if (process.env.WORKER) console.log(`(editor served through the Worker at ${base})`);
+  const { server, base } = await serve(path.join(root, 'editor'));
   let keyText;
   await check('editor: create key, link, QR, edit, turn off, sign back in', async (page) => {
     const errors = [];

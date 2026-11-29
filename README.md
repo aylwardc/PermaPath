@@ -6,10 +6,23 @@ The QR code points at a permanent page on Arweave. That page looks up the newest
 update signed by the link's owner and redirects there. No AO, no server, no
 registry: just Arweave data items and gateway GraphQL.
 
+## Where things stand
+
+- The editor now lives at https://tools.christopheraylward.com/permapath/ .
+- Printed QR codes keep working: they point at Arweave, not at any website.
+- permapath.link redirects to the new address (links with `?new`, `?edit=` or `?setup=` arrive
+  intact). Its `/api` endpoints still answer for installed copies of the tools below.
+- Scan counting and the suggestion box have ended.
+- The npm packages `permapath` and `permapath-mcp` are deprecated and no longer maintained.
+- This repo holds the protocol, the resolver's source, the library, the command line tool, the
+  MCP server and the Worker. `editor/` here is the earlier copy of the editor; it is no longer
+  the one that is served.
+
 ## Live
 
-- **Editor:** https://permapath.link/ once the Worker is deployed (see Deploy);
-  directly: https://arweave.net/P8uXT5Mk0KdGNlUi5pBqTl784ZHUd49jH2HzWBUD6_M/
+- **Editor:** https://tools.christopheraylward.com/permapath/ (permapath.link redirects there).
+  The last copy deployed from this repo's `editor/` is still on Arweave at
+  https://arweave.net/P8uXT5Mk0KdGNlUi5pBqTl784ZHUd49jH2HzWBUD6_M/
 - **Resolver:** v3, https://arweave.net/u3gO3Oo3P-loxIOdLUlnUgflSqEovH6YIkrJBLLRfhE
   (`RESOLVER_TX` in `editor/config.js`). Older codes use v2 (`baTff…`) or v1 (`G81f…`)
   and forward to v3 when their owner uses a v3 feature.
@@ -74,7 +87,7 @@ registry: just Arweave data items and gateway GraphQL.
   The draft waits in `sessionStorage` through sign-in; nothing is saved until the user taps Create or
   Save. Made by AI assistants per `llms.txt`, `draftLinkUrl()` in the library, or the MCP `draft_link` tool.
 - **Center icons:** 21 outline icons from Tabler Icons (MIT), vendored in `editor/vendor/icons.mjs`.
-- **Feature suggestions:** `suggest.html` (also pre-filled by AI assistants via
+- **Feature suggestions (closed; `/api/suggest` now answers 410):** `suggest.html` (also pre-filled by AI assistants via
   `?source=ai&text=…`), `permapath suggest` and the MCP `suggest_feature` tool post to
   `/api/suggest`. The Worker keeps them privately in a `SuggestionBox` Durable Object (salted
   IP hash for a 5-per-hour limit, a honeypot field, 200 a day overall); goodspeed fetches new ones
@@ -99,17 +112,17 @@ registry: just Arweave data items and gateway GraphQL.
 |---|---|
 | `resolver/index.html` | The page every QR code points at. Single file, no dependencies. |
 | `editor/` | Static site for creating/editing links, plus `history.html?l=<id>` (public, verified change history of any link) and `llms.txt` (instructions for AI assistants: draft links and CSVs for the user to approve). `drafts.js` = draft links (`?new&dest=…`, `?edit=<id>&…`) that open the form filled in. `arweave.js` = keys, ANS-104, upload, GraphQL; `links.js` = protocol; `app.js` = UI. |
-| `scripts/deploy.mjs` | Uploads the resolver or editor to Arweave (signs with `.data/deploy-key`, gitignored). |
-| `worker/` | Cloudflare Worker for permapath.link: serves the current editor from Arweave under one stable origin, so password managers keep autofilling keys across editor deploys; relays `/api` for the CLI; keeps scan counts. |
+| `scripts/deploy.mjs` | Uploads the resolver to Arweave (signs with `.data/deploy-key`, gitignored). Its `editor` mode is retired. |
+| `worker/` | Cloudflare Worker for permapath.link: redirects every page to the editor's new address (query kept), answers `/cli.mjs` with 410 Gone, and still relays `/api` for installed copies of the CLI and MCP server and for already-printed codes that ping it (`/api/suggest` answers 410). |
 | `test/` | Unit tests (`npm test`) and live browser tests (`node test/browser.mjs`). |
 | `spike/` | The original proof-of-concept and its findings. |
 
 ## Scripts and command line
 
 `lib/permapath.js` is the same protocol code as the editor, packaged for Node 22+, and
-`cli/permapath.mjs` wraps it. Each editor deploy also publishes a single-file bundle at
-https://permapath.link/cli.mjs (`npm run build:cli` builds `dist/cli.mjs`), which AI agents
-download per the instructions in `llms.txt`. Use them to update links automatically, for example
+`cli/permapath.mjs` wraps it. `npm run build:cli` builds a single-file bundle, `dist/cli.mjs`
+(the copy once served at permapath.link/cli.mjs is withdrawn: that address answers 410 Gone).
+Use them to update links automatically, for example
 pointing a code on a product box at the latest manual on each release.
 
 ```bash
@@ -147,7 +160,6 @@ npm test                         # unit tests, offline
 node test/make-fixtures.mjs      # once: real links for the resolver test (wait ~10 min)
 node test/browser.mjs            # browser tests; editor tests use a fake Arweave (test/fake-arweave.mjs)
 LIVE=1 node test/browser.mjs editor     # editor tests against the real network (before a release)
-WORKER=1 node test/browser.mjs editor   # editor tests served through the Worker
 BROWSER=webkit node test/browser.mjs    # same tests on WebKit (Safari's engine)
 cd editor && python3 -m http.server 8090   # run the editor locally
 node scripts/make-print-test.mjs  # rebuild editor/print-test-*.pdf (the printable size test)
@@ -157,13 +169,11 @@ node scripts/stats.mjs          # usage stats from public data (emailed weekly f
 ## Deploy
 
 ```bash
-npm run deploy:editor    # uploads the editor, writes its TX into worker/src/index.js
-npm run deploy:worker    # serves it on permapath.link (reads CLOUDFLARE_API_TOKEN from untracked .env)
-                         # first checks turbo-gateway.com or ardrive.net already serve the editor
-                         # (arweave.net blocks Workers); if not, wait a few minutes and rerun
+npm run deploy:worker    # deploys the Worker to permapath.link (reads CLOUDFLARE_API_TOKEN from untracked .env)
 ```
 
-Commit the updated `worker/src/index.js` and the "Live" URL above after each editor deploy.
+`npm run deploy:editor` is retired and refuses to run: the editor is no longer deployed from
+this repo.
 
 **Don't redeploy the resolver once QR codes are printed.** Every printed code
 embeds its TX. `npm run deploy:resolver` creates a *new* resolver and

@@ -1,7 +1,7 @@
 // The permapath.link Worker, with fetch stubbed (offline).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { EDITOR_TX } from '../worker/src/index.js';
+import worker, { EDITOR_URL } from '../worker/src/index.js';
 
 function stubFetch(handler) {
   const calls = [];
@@ -15,79 +15,88 @@ function stubFetch(handler) {
 
 const req = (path, method = 'GET') => new Request(`https://permapath.link${path}`, { method });
 
-test('serves the editor index and files from the current editor TX', async () => {
-  const stub = stubFetch(() => new Response('<html>', { headers: { 'content-type': 'text/html' } }));
-  try {
-    let res = await worker.fetch(req('/'));
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get('content-type'), 'text/html');
-    assert.equal(await res.text(), '<html>');
-    assert.equal(stub.calls[0].url, `https://arweave.net/${EDITOR_TX}/`);
-    assert.deepEqual(stub.calls[0].init.cf, { cacheEverything: true, cacheTtlByStatus: { '200-299': 86400, '300-599': 0 } }, 'errors are never cached');
+const NEW = 'https://tools.christopheraylward.com/permapath/';
 
-    res = await worker.fetch(req('/vendor/qrcode.mjs'));
-    assert.equal(stub.calls[1].url, `https://arweave.net/${EDITOR_TX}/vendor/qrcode.mjs`);
-    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+test('the editor address is one constant', () => {
+  assert.equal(EDITOR_URL, NEW);
+});
+
+test('pages redirect permanently to the new editor, query kept, without fetching', async () => {
+  const stub = stubFetch(() => { throw new Error('should not fetch'); });
+  const cases = [
+    ['/', NEW],
+    ['/?new&dest=https%3A%2F%2Fexample.com&name=Menu', `${NEW}?new&dest=https%3A%2F%2Fexample.com&name=Menu`],
+    [`/?edit=${'A'.repeat(43)}&dest=https%3A%2F%2Fa.b`, `${NEW}?edit=${'A'.repeat(43)}&dest=https%3A%2F%2Fa.b`],
+    ['/?setup=123', `${NEW}?setup=123`],
+    ['/index.html', NEW],
+    ['/index.html?setup=5', `${NEW}?setup=5`],
+    [`/history.html?l=${'B'.repeat(43)}`, `${NEW}history?l=${'B'.repeat(43)}`],
+    ['/help.html', `${NEW}help`],
+    ['/suggest.html', NEW],
+    ['/suggest.html?source=ai&text=hello', NEW],
+    ['/suggest', NEW],
+    ['/robots.txt', 'https://tools.christopheraylward.com/robots.txt'],
+    ['/sitemap.xml', 'https://tools.christopheraylward.com/sitemap.xml'],
+    ['/llms.txt', `${NEW}llms.txt`],
+    ['/og.png', `${NEW}og.png`],
+    ['/apple-touch-icon.png', `${NEW}apple-touch-icon.png`],
+    ['/print-test-letter.pdf', `${NEW}print-test-letter.pdf`],
+    ['/vendor/qrcode.mjs?v=2', `${NEW}vendor/qrcode.mjs?v=2`],
+    ['/anything/else', `${NEW}anything/else`],
+  ];
+  try {
+    for (const [from, to] of cases) {
+      const res = await worker.fetch(req(from));
+      assert.equal(res.status, 301, from);
+      assert.equal(res.headers.get('location'), to, from);
+      assert.match(res.headers.get('cache-control'), /max-age=86400/, from);
+      assert.match(await res.text(), /^Moved to /, from);
+    }
+    assert.equal(stub.calls.length, 0);
   } finally {
     stub.restore();
   }
 });
 
-test('HEAD returns headers only', async () => {
-  const stub = stubFetch(() => new Response('body', { headers: { 'content-type': 'text/css' } }));
-  try {
-    const res = await worker.fetch(req('/styles.css', 'HEAD'));
-    assert.equal(res.status, 200);
-    assert.equal(await res.text(), '');
-  } finally {
-    stub.restore();
-  }
+test('HEAD redirects with no body', async () => {
+  const res = await worker.fetch(req('/history.html?l=x', 'HEAD'));
+  assert.equal(res.status, 301);
+  assert.equal(res.headers.get('location'), `${NEW}history?l=x`);
+  assert.equal(await res.text(), '');
 });
 
-test('falls back to the next gateway when one refuses', async () => {
-  const stub = stubFetch((url) => (url.startsWith('https://arweave.net/')
-    ? new Response('blocked', { status: 403 })
-    : new Response('ok', { headers: { 'content-type': 'text/html' } })));
-  try {
-    const res = await worker.fetch(req('/'));
-    assert.equal(res.status, 200);
-    assert.equal(await res.text(), 'ok');
-    assert.equal(stub.calls[1].url, `https://turbo-gateway.com/${EDITOR_TX}/`);
-  } finally {
-    stub.restore();
+test('cli.mjs is gone, never redirected', async () => {
+  for (const method of ['GET', 'HEAD']) {
+    const res = await worker.fetch(req('/cli.mjs', method));
+    assert.equal(res.status, 410);
+    assert.equal(res.headers.get('location'), null);
+    assert.match(res.headers.get('content-type'), /^text\/plain/);
+    const body = await res.text();
+    if (method === 'GET') {
+      assert.match(body, /no longer maintained/);
+      assert.ok(body.includes(NEW));
+      assert.equal(body.trim().split('\n').length, 1, 'one line');
+    } else {
+      assert.equal(body, '');
+    }
   }
+  assert.equal((await worker.fetch(req('/cli.mjs?x=1'))).status, 410);
 });
 
-test('maps upstream errors and rejects other methods', async () => {
-  const stub = stubFetch((url) => {
-    if (url.endsWith('/missing')) return new Response('', { status: 404 });
-    if (url.endsWith('/broken')) return new Response('', { status: 500 });
-    if (url.endsWith('/nope.html')) return new Response('', { status: url.startsWith('https://arweave.net/') ? 403 : 404 });
-    if (url.endsWith('/half')) return new Response('', { status: url.startsWith('https://ardrive.net/') ? 500 : 404 });
-    throw new Error('network down');
-  });
-  try {
-    assert.equal((await worker.fetch(req('/missing'))).status, 404);
-    const nope = await worker.fetch(req('/nope.html'));
-    assert.equal(nope.status, 404, 'arweave.net blocks Workers with 403; the rest saying 404 means not found');
-    assert.equal(nope.headers.get('cache-control'), 'no-store');
-    assert.equal((await worker.fetch(req('/half'))).status, 502, 'a gateway error is not "not found"');
-    const broken = await worker.fetch(req('/broken'));
-    assert.equal(broken.status, 502);
-    assert.match(await broken.text(), /arweave\.net 500, turbo-gateway\.com 500, ardrive\.net 500, arweave\.net 500/, 'tries every gateway twice');
-    assert.equal((await worker.fetch(req('/down'))).status, 502);
-    assert.equal((await worker.fetch(req('/', 'POST'))).status, 405);
-    assert.equal(stub.calls.length, 30);
-  } finally {
-    stub.restore();
-  }
+test('other methods are 405 and dot-dot paths 404', async () => {
+  for (const method of ['POST', 'PUT', 'DELETE']) assert.equal((await worker.fetch(req('/', method))).status, 405);
+  assert.equal((await worker.fetch(req('/history.html', 'POST'))).status, 405);
+  // A real Request resolves the dots, so pass the address as sent.
+  const raw = { url: 'https://permapath.link/vendor/../../secret', method: 'GET', headers: new Headers() };
+  assert.equal((await worker.fetch(raw)).status, 404);
 });
 
-test('health endpoint reports the editor TX without fetching', async () => {
+test('health reports the new address without fetching', async () => {
   const stub = stubFetch(() => { throw new Error('should not fetch'); });
   try {
     const res = await worker.fetch(req('/health'));
-    assert.deepEqual(await res.json(), { status: 'ok', editor: EDITOR_TX });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { status: 'ok', moved: NEW });
   } finally {
     stub.restore();
   }
@@ -195,26 +204,23 @@ function fakeBox() {
   return { idFromName: (n) => n, get: () => ({ fetch: (u, init) => box.fetch(new Request(u, init)) }) };
 }
 
-test('api: suggestions are accepted, rate limited, and only readable with the admin key', async () => {
+test('api: suggestions are closed; the admin read still works', async () => {
   const env = { SUGGESTIONS: fakeBox(), SUGGEST_ADMIN_KEY: 'k'.repeat(32) };
-  const suggest = (body, ip = '1.2.3.4') => worker.fetch(new Request('https://permapath.link/api/suggest', {
-    method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
-  }), env);
-  let res = await suggest({ text: 'Please add NFC tags too', email: 'a@b.co', source: 'mcp' });
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get('access-control-allow-origin'), '*');
-  assert.equal((await suggest({ text: 'hi' })).status, 400, 'too short');
-  assert.equal((await suggest({ text: 'Fine idea', email: 'not-an-email' })).status, 400);
-  assert.deepEqual(await (await suggest({ text: 'spam spam spam', website: 'x' })).json(), { ok: true }, 'honeypot pretends to accept');
-  for (let i = 0; i < 4; i++) assert.equal((await suggest({ text: `idea number ${i}` })).status, 200);
-  assert.equal((await suggest({ text: 'one more idea' })).status, 429, 'five per hour per sender');
-  assert.equal((await suggest({ text: 'from someone else' }, '5.6.7.8')).status, 200);
+  for (const e of [env, undefined]) {
+    const res = await worker.fetch(new Request('https://permapath.link/api/suggest', {
+      method: 'POST', body: JSON.stringify({ text: 'Please add NFC tags too' }), headers: { 'content-type': 'application/json' },
+    }), e);
+    assert.equal(res.status, 410);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    assert.deepEqual(await res.json(), { error: 'Suggestions are closed.' });
+  }
+  const pre = await worker.fetch(new Request('https://permapath.link/api/suggest', { method: 'OPTIONS' }), env);
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('access-control-allow-methods'), 'POST');
+  assert.equal((await worker.fetch(req('/api/suggest'), env)).status, 405);
 
   assert.equal((await worker.fetch(req('/api/suggestions'), env)).status, 404, 'hidden without the key');
-  const list = async (after = 0) => (await (await worker.fetch(new Request(`https://permapath.link/api/suggestions?after=${after}`, { headers: { authorization: `Bearer ${'k'.repeat(32)}` } }), env)).json()).suggestions;
-  const all = await list();
-  assert.equal(all.length, 6);
-  assert.deepEqual({ text: all[0].text, email: all[0].email, source: all[0].source }, { text: 'Please add NFC tags too', email: 'a@b.co', source: 'mcp' });
-  assert.equal(all[0].who, undefined, 'the sender hash is never returned');
-  assert.equal((await list(all[4].id)).length, 1);
+  const res = await worker.fetch(new Request('https://permapath.link/api/suggestions?after=0', { headers: { authorization: `Bearer ${'k'.repeat(32)}` } }), env);
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).suggestions, []);
 });

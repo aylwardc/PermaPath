@@ -4,7 +4,7 @@ import { generateKeyText, loadKey, createDataItem, upload } from './arweave.js';
 import { normalizeDestination, linkTags, updateTags, fetchLinks, overlayPending, linkStatus, linksToCsv, planImport, carry, isOffNow, findableById, setupUrl } from './links.js';
 import { optionsFields } from './options.js';
 import { parseDraft, draftOptions } from './drafts.js';
-import { RESOLVER_BASE } from './config.js';
+import { RESOLVER_BASE, EDITOR_BASE } from './config.js';
 import { buildPageHtml, parsePageHtml, pageBytes, compressImage, buildVcard, buildIcs, PAGE_MAX_BYTES, LOCKED_PAGE_MAX, CONTACT_FIELDS } from './page.js';
 import { buildLockedHtml, parseLockedHtml, openLocked, passwordAdvice, suggestPassphrase } from './lock.js';
 import { APP_NAME } from './arweave.js';
@@ -409,7 +409,7 @@ async function applyDraft() {
     createFields.reset();
     fillDestination('create', createFields, d);
     $('create-name').value = d.name || '';
-    createOptions.set({ ...NEW_LINK_OPTIONS, ...options });
+    createOptions.set(options);
     if (Object.keys(options).length) $('create-options').open = true;
     $('create-draft-qr').textContent = describeDraftDesign();
     $('create-draft').hidden = false;
@@ -444,7 +444,7 @@ function clearCreateDraft() {
 $('create-draft-discard').addEventListener('click', () => {
   createFields.reset();
   $('create-name').value = '';
-  createOptions.set(NEW_LINK_OPTIONS);
+  createOptions.set();
   clearCreateDraft();
 });
 $('edit-dialog').addEventListener('close', () => {
@@ -578,7 +578,6 @@ async function refresh() {
   if (fetched) writePending(outstanding);
   links = merged;
   render();
-  if (fetched) loadScanCounts();
   if (fetched) $('list-status').textContent = links.length ? '' : 'No links yet. Create one above.';
   // Check often right after a change (most go live within seconds), then every 15s.
   const recent = outstanding.some((p) => Date.now() - p.postedAt < 2 * 60_000);
@@ -672,32 +671,51 @@ function statusChip(link) {
 
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-// One line under the destination: scan count, end date, extra destinations.
-function extras(state, id, { scans = true } = {}) {
+// One line under the destination: end date, extra destinations.
+function extras(state) {
   const parts = [];
-  if (!scans) { /* shown in its own column */ } else if (state.count && scanCounts.has(id)) parts.push(`${scanCounts.get(id).toLocaleString()} scan${scanCounts.get(id) === 1 ? '' : 's'}`);
-  else if (state.count) parts.push('Counting scans');
   if (state.offAt && !isOffNow(state)) parts.push(`Turns off ${when(state.offAt)}`);
   const n = state.routes?.length || 0;
   if (n && !isOffNow(state)) parts.push(`${n} other destination${n === 1 ? '' : 's'} by device or time`);
   return parts.join(' · ');
 }
 
-// ---------- scan counts (permapath.link/api/scans; public) ----------
+// ---------- scan counts have ended ----------
+// Links made before still carry `Count: true`, so each scan pings permapath.link,
+// which PermaPath no longer uses. Offer to turn it off: one signed update per link.
 
-const SCANS_API = 'https://permapath.link/api/scans';
-const scanCounts = new Map();
-async function loadScanCounts() {
-  const ids = links.filter((l) => (l.pending || l).count && !l.unindexed).map((l) => l.id);
-  try {
-    for (let i = 0; i < ids.length; i += 100) {
-      const res = await fetch(`${SCANS_API}?l=${ids.slice(i, i + 100).join(',')}`, { signal: AbortSignal.timeout(10_000) });
-      if (!res.ok) return;
-      for (const [id, n] of Object.entries((await res.json()).counts)) scanCounts.set(id, n);
-    }
-  } catch { return; /* counts are a nice-to-have */ }
-  render();
+const stillCounting = () => links.filter((l) => (l.pending || l).count);
+
+function renderCountNotice() {
+  const n = stillCounting().length;
+  $('count-notice').hidden = !n;
+  if (!n) return;
+  $('count-notice-text').textContent = `${n === 1 ? '1 of your links still has' : `${n} of your links still have`} scan counting on. `
+    + 'Scan counts have ended, but each scan of these codes still sends a note to the old permapath.link address. Turning it off changes nothing else.';
 }
+
+$('stop-counting').addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  showError($('stop-counting-error'), null);
+  const todo = stillCounting();
+  let done = 0, failed = 0;
+  button.disabled = true;
+  for (const link of todo) {
+    button.textContent = `Stopping… ${done + failed + 1} of ${todo.length}`;
+    try {
+      const state = { id: link.id, created: link.created, ...carry(link.pending || link), seq: nextSeq(link) };
+      await publish(updateTags({ linkId: link.id, ...state }));
+      addPending(state);
+      done++;
+    } catch {
+      failed++;
+    }
+  }
+  button.disabled = false;
+  button.textContent = 'Stop counting on all my links';
+  if (failed) showError($('stop-counting-error'), new Error(`${failed} of ${todo.length} couldn’t be changed. Try again.`));
+  await refresh();
+});
 
 function describe(state) {
   if (!state.destination && state.setup) return isOffNow(state) ? 'Turned off' : 'Not set up yet. Scan the code to set it up.';
@@ -747,13 +765,12 @@ const COLUMNS = [
   { key: 'status', label: 'Status', value: (l) => STATUS_ORDER[statusText(l)] ?? 9 },
   { key: 'kind', label: 'Type', value: (l) => kindOf(l.pending || l) || '\uffff' },
   { key: 'dest', label: 'Destination', value: (l) => destinationText(l.pending || l).toLowerCase() },
-  { key: 'scans', label: 'Scans', value: (l) => ((l.pending || l).count ? scanCounts.get(l.id) ?? 0 : -1), num: true },
   { key: 'created', label: 'Created', value: (l) => l.created, num: true },
   { key: 'changed', label: 'Last changed', value: (l) => (l.pending || l).seq, num: true },
 ];
 
 function sortedLinks() {
-  const col = COLUMNS.find((c) => c.key === sort.by) || COLUMNS[4];
+  const col = COLUMNS.find((c) => c.key === sort.by) || COLUMNS.find((c) => c.key === 'created');
   return [...links].sort((a, b) => {
     const x = col.value(a), y = col.value(b);
     return (x < y ? -1 : x > y ? 1 : 0) * (sort.desc ? -1 : 1);
@@ -776,14 +793,12 @@ function renderTable() {
     const view = link.pending || link;
     const thumb = h('button', { class: 'qr-mini', type: 'button', title: 'Show QR code', 'aria-label': 'Show QR code', onclick: () => openQr(view) });
     thumb.innerHTML = designedSvg(view, 1, view.design, { label: false });
-    const scans = view.count ? (scanCounts.get(link.id) ?? '…').toLocaleString() : '—';
     return h('tr', { 'data-id': link.id },
       h('td', {}, thumb),
       h('td', { class: 'name' }, view.name || 'Untitled link', view.kind === 'locked' ? ' 🔒' : ''),
       h('td', {}, statusChip(link)),
       h('td', {}, kindChip(view)),
-      h('td', { class: 'dest-cell' }, destinationText(view), extras(view, link.id, { scans: false }) ? h('div', { class: 'muted small' }, extras(view, link.id, { scans: false })) : null),
-      h('td', { class: 'num' }, scans),
+      h('td', { class: 'dest-cell' }, destinationText(view), extras(view) ? h('div', { class: 'muted small' }, extras(view)) : null),
       h('td', { class: 'num' }, day(link.created)),
       h('td', { class: 'num' }, day(view.seq)),
       h('td', { class: 'actions' }, h('div', { class: 'actions-grid' },
@@ -803,6 +818,7 @@ function renderTable() {
 const SLOW_NOTE = 'Arweave’s fast uploader didn’t take this one, so it went through the backup uploader. It can take a few minutes to go live.';
 
 function render() {
+  renderCountNotice();
   const table = viewMode === 'table' && links.length > 0;
   $('links').hidden = table;
   $('links-table').hidden = !table;
@@ -836,7 +852,7 @@ function render() {
     } else {
       dest.push(h('p', { class: 'dest' }, destinationText(view)));
     }
-    const extra = extras(view, link.id);
+    const extra = extras(view);
     if (extra) dest.push(h('p', { class: 'muted small extras' }, extra));
     // Tapping anywhere on the card (except its buttons) opens the QR code.
     const openFromCard = (e) => { if (!e.target.closest('button, a, input')) openQr(view); };
@@ -1117,8 +1133,7 @@ const createFields = destinationFields('create');
 const editFields = destinationFields('edit');
 const createOptions = optionsFields($('create-options'));
 const editOptions = optionsFields($('edit-options'));
-const NEW_LINK_OPTIONS = { count: true }; // scan counting is on unless turned off
-createOptions.set(NEW_LINK_OPTIONS);
+createOptions.set();
 $('create-lock').addEventListener('change', () => createOptions.setLocked($('create-lock').checked));
 $('edit-lock').addEventListener('change', () => editOptions.setLocked($('edit-lock').checked));
 
@@ -1148,7 +1163,7 @@ $('create-form').addEventListener('submit', async (e) => {
       if (published) trackPublishing(destination);
       e.target.reset();
       createFields.reset();
-      createOptions.set(NEW_LINK_OPTIONS);
+      createOptions.set();
       clearCreateDraft();
       // Show the new link right away (no pop-up); tap it for the QR code.
       links = overlayPending(links.filter((l) => !l.unindexed).map(({ pending, ...l }) => l), readPending()).links;
@@ -1288,8 +1303,8 @@ $('batch-form').addEventListener('submit', async (e) => {
       const seq = base + (count - 1 - i);
       try {
         const setup = setupUrl(seq); // scanning it opens setup
-        const id = await publish(linkTags({ name, seq, setup, count: true }));
-        const state = { id, created: seq, seq, destination: '', setup, name, disabled: false, count: true };
+        const id = await publish(linkTags({ name, seq, setup }));
+        const state = { id, created: seq, seq, destination: '', setup, name, disabled: false };
         addPending(state);
         made.push({ i, state });
       } catch {
@@ -1375,8 +1390,8 @@ $('import-form').addEventListener('submit', async (e) => {
         if (job.action === 'create') {
           const seq = base + (jobs.length - 1 - i); // first row lists first
           const setup = job.destination ? '' : setupUrl(seq); // blank rows open setup when scanned
-          const id = await publish(linkTags({ destination: job.destination, setup, name: job.name, seq, count: true }));
-          const state = { id, created: seq, seq, destination: job.destination, setup, name: job.name, kind: '', disabled: false, count: true };
+          const id = await publish(linkTags({ destination: job.destination, setup, name: job.name, seq }));
+          const state = { id, created: seq, seq, destination: job.destination, setup, name: job.name, kind: '', disabled: false };
           addPending(state);
           done.push({ i, state });
         } else {
@@ -1409,7 +1424,7 @@ $('import-form').addEventListener('submit', async (e) => {
 });
 
 // The same prompt from the landing page tip and the signed-in tip.
-const AI_PROMPT = 'Read https://permapath.link/llms.txt, then help me make PermaPath links. Here is what I need: ';
+const AI_PROMPT = `Read ${EDITOR_BASE}llms.txt, then help me make PermaPath links. Here is what I need: `;
 $('ai-tip-copy').addEventListener('click', (e) => copy(AI_PROMPT, e.currentTarget));
 for (const b of document.querySelectorAll('.ai-copy')) b.addEventListener('click', (e) => copy(AI_PROMPT, e.currentTarget));
 

@@ -1,9 +1,14 @@
-// End-to-end browser checks against real Arweave (network + real uploads).
-// Run: node test/browser.mjs [resolver|editor|history]   (needs test/fixtures.json for resolver)
-//   Editor tests use an in-memory fake Arweave (test/fake-arweave.mjs): fast, free,
-//   no uploads. LIVE=1 runs them against the real network (uploads cost Turbo
-//   credits or wait for the free fallback); do that before a release.
-//   BROWSER=webkit node test/browser.mjs   → same tests on WebKit (Safari's engine)
+// Browser checks. Run: node test/browser.mjs [resolver|editor|history]   (default: all)
+//   resolver: the resolver page against real links on Arweave (test/fixtures.json, made once by
+//   test/make-fixtures.mjs; network, nothing uploaded).
+//   editor: this repo's copy of the editor (editor/), served at /permapath/ as the live site
+//   serves it. Uses an in-memory fake Arweave (test/fake-arweave.mjs): fast, free, no uploads.
+//   LIVE=1 runs them against the real network (free small uploads that may wait for the
+//   slower fallback uploader).
+//   history: reads real links on Arweave (test/fixtures.json; network, nothing uploaded).
+//   BROWSER=webkit node test/browser.mjs   -> same tests on WebKit (Safari's engine)
+// Every run blocks permapath.link (PermaPath no longer uses it) and ends by checking
+// that nothing tried to reach it.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,11 +17,13 @@ import { chromium, webkit, devices } from 'playwright';
 import { createFakeArweave } from './fake-arweave.mjs';
 import { fetchLinkHistory } from '../editor/links.js';
 import { RESOLVER_TX } from '../editor/config.js';
+import { generateKeyText, loadKey, createDataItem, upload } from '../editor/arweave.js';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const which = process.argv[2] || 'all';
-const TYPES = { '.txt': 'text/plain', '.xml': 'application/xml', '.png': 'image/png', '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' };
+const TYPES = { '.txt': 'text/plain', '.xml': 'application/xml', '.png': 'image/png', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' };
 
+// Serves a folder as is (the resolver).
 function serve(dir) {
   const server = http.createServer((req, res) => {
     const file = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/\/$/, '/index.html'));
@@ -26,14 +33,55 @@ function serve(dir) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` })));
 }
 
+// Serves editor/ at /permapath/ like the live site's static hosting: /x/ is x/index.html,
+// /x redirects to /x/ when x is a folder.
+function serveSite() {
+  const dir = path.join(root, 'editor');
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const full = decodeURIComponent(url.pathname);
+    if (full === '/permapath') return res.writeHead(307, { location: `/permapath/${url.search}` }).end();
+    if (!full.startsWith('/permapath/')) return res.writeHead(404).end();
+    const pathname = full.slice('/permapath'.length);
+    let file = path.join(dir, pathname);
+    if (!file.startsWith(dir)) return res.writeHead(404).end();
+    if (!pathname.endsWith('/') && fs.existsSync(file) && fs.statSync(file).isDirectory()) {
+      return res.writeHead(307, { location: `${full}/${url.search}` }).end();
+    }
+    if (pathname.endsWith('/')) file = path.join(file, 'index.html');
+    if (!fs.existsSync(file)) return res.writeHead(404, { 'content-type': 'text/html' }).end('Not found');
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' }).end(fs.readFileSync(file));
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}/permapath` })));
+}
+
+// permapath.link is blocked everywhere: in every browser context and in Node's fetch.
+const BLOCKED = /^https?:\/\/([^/]*\.)?permapath\.link(?=[/:?#]|$)/i;
+const blockedRequests = [];
+// Only while the resolver tests run: the resolver published on Arweave still pings
+// permapath.link for old links that carry Count (its frozen code), and one test checks that.
+let allowPermapathLink = false;
+{
+  const real = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (BLOCKED.test(url) && !allowPermapathLink) { blockedRequests.push(`node ${url}`); return Promise.reject(new TypeError('permapath.link is blocked')); }
+    return real(input, init);
+  };
+}
+
 // BROWSER=webkit runs everything on Safari's engine (iOS browsers all use WebKit).
-const browser = await (process.env.BROWSER === 'webkit' ? webkit : chromium).launch();
+const browser = await (process.env.BROWSER === 'webkit' ? webkit : chromium).launch(
+  process.env.BROWSER === 'webkit' ? {} : { args: ['--host-resolver-rules=MAP permapath.link ~NOTFOUND, MAP *.permapath.link ~NOTFOUND'] });
 // While `fake` is set, every new browser context (and Node's fetch) talks to it instead of Arweave.
 let fake = null;
 const newContext = browser.newContext.bind(browser);
 browser.newContext = async (options) => {
   const context = await newContext(options);
   if (fake) await fake.install(context);
+  // Registered last, so it runs before the fake's catch-all route.
+  await context.route(BLOCKED, (route) => { if (allowPermapathLink) return route.fallback(); blockedRequests.push(`${route.request().method()} ${route.request().url()}`); return route.abort('blockedbyclient'); });
+  context.on('request', (req) => { if (!allowPermapathLink && BLOCKED.test(req.url()) && !blockedRequests.some((r) => r.endsWith(req.url()))) blockedRequests.push(`seen ${req.url()}`); });
   return context;
 };
 console.log(`(engine: ${process.env.BROWSER === 'webkit' ? 'webkit' : 'chromium'})`);
@@ -57,6 +105,7 @@ async function check(name, fn) {
 }
 
 if (which === 'all' || which === 'resolver') {
+  allowPermapathLink = true;
   const fx = JSON.parse(fs.readFileSync(path.join(root, 'test/fixtures.json'), 'utf8'));
   const { server, base } = await serve(path.join(root, 'resolver'));
   await check('resolver: plain link redirects', async (page) => {
@@ -216,6 +265,7 @@ if (which === 'all' || which === 'resolver') {
     await page.getByText('Couldn’t look up this link').waitFor({ timeout: 30_000 });
   });
   server.close();
+  allowPermapathLink = false;
 }
 
 // Creating a link no longer opens the QR pop-up: wait for its card, then tap it.
@@ -250,7 +300,8 @@ if (which === 'all' || which === 'editor') {
     restoreFetch = fake.installNode();
     console.log('(editor tests use a fake Arweave; LIVE=1 for the real network)');
   }
-  const { server, base } = await serve(path.join(root, 'editor'));
+  const { server, base } = await serveSite();
+  console.log(`(editor served at ${base}/)`);
   let keyText;
   await check('editor: create key, link, QR, edit, turn off, sign back in', async (page) => {
     const errors = [];
@@ -375,10 +426,12 @@ if (which === 'all' || which === 'editor') {
     // Scanning code 2 lands on its setup page: sign in, and its setup form opens.
     const id2 = await page.locator('.link-item', { hasText: 'Batch test 2' }).getAttribute('data-id');
     let rec;
-    for (let i = 0; i < 20 && !rec?.current.setup; i++) { rec = await fetchLinkHistory(id2).catch(() => null); if (!rec?.current.setup) await page.waitForTimeout(500); }
-    const scanned = new URL(rec.current.setup);
-    assert.equal(scanned.origin + scanned.pathname, 'https://permapath.link/');
-    await page.goto(`${base}/${scanned.search}`);
+    for (let i = 0; i < 20 && !rec; i++) { rec = await fetchLinkHistory(id2).catch(() => null); if (!rec) await page.waitForTimeout(500); }
+    // The setup address is this copy's own (a preview origin here), so Node reads it as a destination.
+    const scanned = new URL(rec.current.setup || rec.current.destination);
+    assert.equal(scanned.origin + scanned.pathname, `${base}/`, 'batch codes point at the editor that made them');
+    assert.match(scanned.search, /^\?setup=\d+$/);
+    await page.goto(scanned.href);
     await page.locator('#signin-draft', { hasText: 'This QR code isn’t set up yet' }).waitFor();
     await page.locator('#login-key').fill(keyText);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -594,7 +647,7 @@ if (which === 'all' || which === 'editor') {
     await card.getByText('https://example.com/?pp=now-public').waitFor({ timeout: 30_000 });
     assert.deepEqual(errors, []);
   });
-  await check('site: landing is readable without JavaScript; SEO files exist', async (page) => {
+  await check('site: landing is readable without JavaScript; its pages exist', async (page) => {
     const ctx = await page.context().browser().newContext({ javaScriptEnabled: false });
     const p = await ctx.newPage();
     try {
@@ -602,19 +655,21 @@ if (which === 'all' || which === 'editor') {
       assert.ok(await p.getByRole('heading', { name: 'Stop reprinting' }).isVisible(), 'landing text visible without JS');
       assert.equal(await p.locator('#login-form').isVisible(), true, 'sign-in form shows at once');
       assert.equal(await p.getByRole('button', { name: 'Sign in', exact: true }).isDisabled(), true, 'but its buttons wait for JS');
-      for (const f of ['robots.txt', 'sitemap.xml', 'og.png', 'apple-touch-icon.png', 'compare.html', 'uses.html']) {
+      for (const f of ['og.png', 'apple-touch-icon.png', 'compare.html', 'uses.html', 'print.html', 'history.html', 'llms.txt']) {
         assert.equal((await fetch(`${base}/${f}`)).status, 200, f);
       }
+      assert.equal((await fetch(`${base}/suggest.html`)).status, 404, 'the suggestion page is gone');
       const html = await (await fetch(base + '/')).text();
-      assert.match(html, /<meta property="og:image" content="https:\/\/permapath\.link\/og\.png">/);
-      assert.match(html, /<link rel="canonical" href="https:\/\/permapath\.link\/">/);
+      assert.match(html, /<meta property="og:image" content="https:\/\/tools\.christopheraylward\.com\/permapath\/og\.png">/);
+      assert.match(html, /<link rel="canonical" href="https:\/\/tools\.christopheraylward\.com\/permapath\/">/);
+      assert.doesNotMatch(html, /suggest\.html/);
       JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1]);
       JSON.parse((await (await fetch(`${base}/compare.html`)).text()).match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1]);
     } finally {
       await ctx.close();
     }
   });
-  await check('editor: more options (scan count, end date, device and time rules) save and reload', async (page) => {
+  await check('editor: more options (end date, device and time rules) save and reload; no scan count', async (page) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(base);
@@ -626,7 +681,8 @@ if (which === 'all' || which === 'editor') {
     await page.locator('#create-dest').fill('example.com/?pp=options');
     await page.locator('#create-name').fill('Options test');
     await page.locator('#create-options summary').click();
-    assert.equal(await page.locator('#create-options-count').isChecked(), true, 'counting is on by default');
+    assert.equal(await page.locator('#create-options-count').count(), 0, 'no Count scans switch');
+    assert.equal(await page.getByText('Count scans', { exact: true }).count(), 0);
     await page.locator('#create-options-off-on').check();
     await page.locator('#create-options-off-at').fill('2030-01-01T09:00');
     await page.locator('#create-options-message').fill('All done, thanks!');
@@ -639,7 +695,6 @@ if (which === 'all' || which === 'editor') {
     await page.getByRole('button', { name: 'Create link' }).click();
     const card = page.locator('.link-item', { hasText: 'Options test' });
     await card.getByText(/Turns off .*2 other destinations by device or time/).waitFor({ timeout: 30_000 });
-    assert.equal(await page.locator('#create-options-count').isChecked(), true, 'form resets to counting on');
 
     const id = await card.getAttribute('data-id');
     let link;
@@ -649,7 +704,7 @@ if (which === 'all' || which === 'editor') {
     }
     assert.ok(link, 'link indexed');
     const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-    assert.equal(link.current.count, true);
+    assert.equal(link.current.count, false, 'new links never count scans');
     assert.equal(link.current.message, 'All done, thanks!');
     assert.equal(link.current.offAt, await page.evaluate(() => new Date('2030-01-01T09:00').getTime()));
     assert.deepEqual(link.current.routes, [
@@ -658,13 +713,12 @@ if (which === 'all' || which === 'editor') {
     ]);
     assert.equal(link.current.tz, zone);
 
-    // Edit: the options load back; turn counting off and drop the iPhone rule.
+    // Edit: the options load back; drop the iPhone rule.
     await card.getByRole('button', { name: 'Edit' }).click();
     await page.locator('#edit-options summary').click();
     assert.equal(await page.locator('#edit-options-ios').inputValue(), 'https://apps.apple.com/app/x');
     assert.equal(await page.locator('.time-rule').getByLabel('From').inputValue(), '11:00');
     assert.equal(await page.locator('#edit-options-message').inputValue(), 'All done, thanks!');
-    await page.locator('#edit-options-count').uncheck();
     await page.locator('#edit-options-ios').fill('');
     await page.getByRole('button', { name: 'Save' }).click();
     await page.locator('#edit-dialog').waitFor({ state: 'hidden', timeout: 30_000 });
@@ -841,13 +895,39 @@ if (which === 'all' || which === 'editor') {
     await card.locator('h3').click(); // the QR pop-up shows the saved design
     assert.match(await page.locator('#qr-big').innerHTML(), />Scan for the menu</);
   });
-  await check('suggest page: pre-filled by an AI link, sent once the person presses Send', async (page) => {
-    await page.goto(`${base}/suggest.html?source=ai&text=${encodeURIComponent('Add NFC tags that work like the QR codes')}`);
-    assert.equal(await page.locator('#suggest-text').inputValue(), 'Add NFC tags that work like the QR codes');
-    await page.locator('#suggest-email').fill('me@example.com');
-    await page.getByRole('button', { name: 'Send suggestion' }).click();
-    await page.getByText('we’ll email you if it gets built').waitFor();
-    if (fake) assert.deepEqual(fake.suggestions.at(-1), { text: 'Add NFC tags that work like the QR codes', email: 'me@example.com', source: 'ai', website: '' });
+  await check('editor: links that still count scans say so, and one button stops counting on all of them', async (page) => {
+    // Two links made with an older editor (Count: true), one without; uploaded with the same key.
+    const keyText = generateKeyText();
+    const key = await loadKey(keyText);
+    const old = async (name, count, seq) => {
+      const item = await createDataItem(key, [
+        { name: 'App-Name', value: 'PermaPath' }, { name: 'App-Version', value: '1' }, { name: 'Type', value: 'link' },
+        { name: 'Destination', value: `https://example.com/?pp=${name}` }, { name: 'Seq', value: String(seq) }, { name: 'Name', value: name },
+        ...(count ? [{ name: 'Count', value: 'true' }] : []),
+      ], '');
+      await upload(item);
+      return item.id;
+    };
+    const t = Date.now() - 60_000;
+    const ids = [await old('Counted one', true, t), await old('Counted two', true, t + 1), await old('Not counted', false, t + 2)];
+    await page.goto(base);
+    await page.locator('#login-key').fill(keyText);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.locator('.link-item', { hasText: 'Not counted' }).waitFor({ timeout: 60_000 });
+    await page.locator('#count-notice', { hasText: '2 of your links still have scan counting on' }).waitFor({ timeout: 30_000 });
+    assert.equal(await page.getByText(/\d+ scans?\b/).count(), 0, 'no scan numbers anywhere');
+    await page.locator('.view-toggle').getByText('Table').click();
+    assert.deepEqual((await page.locator('.links-table th button').allTextContents()).map((t) => t.replace(/ [↑↓]$/, '')).includes('Scans'), false, 'no Scans column');
+    await page.locator('.view-toggle').getByText('List').click();
+    await page.getByRole('button', { name: 'Stop counting on all my links' }).click();
+    await page.locator('#count-notice').waitFor({ state: 'hidden', timeout: 60_000 });
+    for (const [i, id] of ids.entries()) {
+      let link;
+      for (let n = 0; n < 30; n++) { link = await fetchLinkHistory(id); if (!link.current.count) break; await page.waitForTimeout(1000); }
+      assert.equal(link.current.count, false, `link ${i + 1} no longer counts`);
+      assert.equal(link.history.length, i < 2 ? 2 : 1, i < 2 ? 'one update per counting link' : 'links that don\u2019t count are left alone');
+      assert.equal(link.current.destination, `https://example.com/?pp=${['Counted one', 'Counted two', 'Not counted'][i]}`, 'nothing else changes');
+    }
   });
   await check('draft links: an assistant prepares a link and an edit; nothing saves until the user does', async (page) => {
     const qr = encodeURIComponent(JSON.stringify({ label: 'Scan for the menu', frame: 'bar', icon: 'menu' }));
@@ -951,7 +1031,7 @@ if (which === 'all' || which === 'editor') {
 
 if (which === 'all' || which === 'history') {
   const fx = JSON.parse(fs.readFileSync(path.join(root, 'test/fixtures.json'), 'utf8'));
-  const { server, base } = await serve(path.join(root, 'editor'));
+  const { server, base } = await serveSite();
   await check('history: shows verified current state and changes, not forgeries', async (page) => {
     await page.goto(`${base}/history.html?l=${fx.updated}`);
     await page.locator('#result').waitFor({ timeout: 30_000 });
@@ -975,6 +1055,15 @@ if (which === 'all' || which === 'history') {
     await page.locator('#lookup-error').waitFor();
   });
   server.close();
+}
+
+// The new check: with permapath.link blocked, nothing tried to reach it.
+{
+  const name = 'no request was made to permapath.link';
+  if (blockedRequests.length) {
+    failures++;
+    console.log(`FAIL ${name}\n     ${blockedRequests.slice(0, 10).join('\n     ')}`);
+  } else console.log(`ok   ${name}`);
 }
 
 await browser.close();

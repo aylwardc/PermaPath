@@ -152,7 +152,7 @@ export function buildIcs(event, details = '') {
   };
   return [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//PermaPath//Event//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
-    `UID:${e.start}-${e.name.replace(/[^\w]+/g, '-').slice(0, 40)}@permapath.link`,
+    `UID:${e.start}-${e.name.replace(/[^\w]+/g, '-').slice(0, 40)}@permapath.link`,  // UID kept on purpose: an identifier, not an address; unchanged so calendars match events already added
     `DTSTAMP:${stamp(e.start)}`, `DTSTART:${stamp(e.start)}`, `DTEND:${stamp(eventEnd(e))}`,
     `SUMMARY:${esc(e.name)}`,
     ...(e.location ? [`LOCATION:${esc(e.location)}`] : []),

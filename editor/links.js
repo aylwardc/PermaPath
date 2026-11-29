@@ -1,7 +1,7 @@
 // PermaPath link protocol: building records, reading state back from GraphQL,
 // and overlaying local not-yet-indexed writes. No DOM here.
 import { APP_NAME, GRAPHQL_ENDPOINTS, gqlAll, verifyNode } from './arweave.js';
-import { RESOLVER_TX } from './config.js';
+import { RESOLVER_TX, EDITOR_BASE, HOME } from './config.js';
 import { cleanDesign, isPlain } from './qr.js';
 
 export const APP_VERSION = '1';
@@ -26,7 +26,10 @@ export function normalizeDestination(input) {
   return url.href;
 }
 
-// ---------- v3 features: scan counts, auto-off, messages, routing rules ----------
+// ---------- v3 features: auto-off, messages, routing rules ----------
+// (Scan counts, the `Count` tag, have ended: they needed permapath.link, which
+// PermaPath no longer uses. Links that still carry `Count: true` read back with
+// `count: true` so the editor can offer to turn it off; nothing writes it.)
 // Older resolvers ignore these tags, so a record that uses any of them also
 // names the current resolver (Resolver tag): older printed codes forward there.
 // Codes that already embed it ignore a Resolver naming themselves.
@@ -35,7 +38,7 @@ export const MESSAGE_MAX = 200;
 export const ROUTES_MAX = 10;
 const ROUTES_MAX_BYTES = 3000; // Arweave tag values are capped at 3 KB
 
-export const usesV3 = (s) => !!(s.count || s.message || s.offAt || s.routes?.length);
+export const usesV3 = (s) => !!(s.message || s.offAt || s.routes?.length);
 
 // Rules as the resolver reads them: { to, os?, after?, before?, days?, from?, until? }.
 // Normalizes each "to" and throws a readable error for anything the resolver would skip.
@@ -67,10 +70,9 @@ export function checkRoutes(routes = []) {
 
 const hasClockRules = (routes) => (routes || []).some((r) => r.days || r.from || r.until);
 
-function v3Tags({ count, message, offAt, routes, tz }) {
+function v3Tags({ message, offAt, routes, tz }) {
   if (message && message.length > MESSAGE_MAX) throw new Error(`The message is longer than ${MESSAGE_MAX} characters.`);
   return [
-    ...(count ? [{ name: 'Count', value: 'true' }] : []),
     ...(offAt ? [{ name: 'Off-At', value: String(offAt) }] : []),
     ...(message ? [{ name: 'Message', value: message }] : []),
     ...(routes?.length ? [{ name: 'Routes', value: JSON.stringify(routes) }] : []),
@@ -78,19 +80,22 @@ function v3Tags({ count, message, offAt, routes, tz }) {
   ];
 }
 
-// "Not set up" links made in a batch point at a setup page on permapath.link, so
+// "Not set up" links made in a batch point at the editor's setup address, so
 // scanning one opens the editor to set it up. The address carries the link's
 // creation Seq (its ID can't be known before it's signed); the editor matches it
 // against the signed-in key's links. Read back, such a link has destination ''
 // and `setup` holding the address, so everywhere else it's simply "not set up".
-export const SETUP_BASE = 'https://permapath.link/?setup=';
+// Codes made before the editor moved point at permapath.link/?setup=…; they
+// still read as "not set up".
+export const SETUP_BASE = `${EDITOR_BASE}?setup=`;
 export const setupUrl = (seq) => `${SETUP_BASE}${seq}`;
-const isSetupUrl = (d) => /^https:\/\/permapath\.link\/\?setup=\d{1,16}$/.test(d || '');
+const SETUP_BASES = [...new Set(['https://permapath.link/?setup=', `${HOME}?setup=`, SETUP_BASE])];
+const isSetupUrl = (d) => typeof d === 'string' && SETUP_BASES.some((b) => d.startsWith(b) && /^\d{1,16}$/.test(d.slice(b.length)));
 
 // The protocol fields of a link state (drops display-only fields like pending).
 export const carry = (s) => ({
   name: s.name, destination: s.destination, setup: s.setup || '', disabled: s.disabled, resolver: s.resolver, kind: s.kind,
-  count: !!s.count, message: s.message || '', offAt: s.offAt || 0, routes: s.routes || [], tz: s.tz || '',
+  message: s.message || '', offAt: s.offAt || 0, routes: s.routes || [], tz: s.tz || '',
   design: s.design || {},
 });
 

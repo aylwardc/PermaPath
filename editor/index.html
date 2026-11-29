@@ -5,20 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PermaPath: links that never die</title>
 <meta name="description" content="Links that never die, and QR codes you never have to reprint. Share or print once, then change where it points whenever you need to.">
-<link rel="canonical" href="https://permapath.link/">
+<link rel="canonical" href="https://tools.christopheraylward.com/permapath/">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="PermaPath">
 <meta property="og:title" content="PermaPath: links that never die">
 <meta property="og:description" content="Links that never die, and QR codes you never have to reprint. Change where they point any time. Free, no account, optional password protection.">
-<meta property="og:url" content="https://permapath.link/">
-<meta property="og:image" content="https://permapath.link/og.png">
+<meta property="og:url" content="https://tools.christopheraylward.com/permapath/">
+<meta property="og:image" content="https://tools.christopheraylward.com/permapath/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="PermaPath: links that never die. QR codes you never have to reprint.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#0b6bcb">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "PermaPath", "url": "https://permapath.link/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Any", "description": "Links that never die and QR codes you never have to reprint. Create a permanent link or QR code, then change where it points whenever you need to. Optional password protection. Free, no account.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "PermaPath", "url": "https://tools.christopheraylward.com/permapath/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Any", "description": "Links that never die and QR codes you never have to reprint. Create a permanent link or QR code, then change where it points whenever you need to. Optional password protection. Free, no account.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
 <link rel="stylesheet" href="styles.css">
 <!-- Fetch every module at once instead of discovering them one import at a time. -->
 <link rel="modulepreload" href="app.js">
@@ -88,7 +88,6 @@
       <li><strong>Password protection</strong>Lock a link or page so only people with the password can see where it goes or what it says.</li>
       <li><strong>Smart routing from a single QR code</strong>Send users to a different destination based on device, day or time, and automatically turn off codes after events.</li>
       <li><strong>Custom QR codes</strong>Add a label, a frame, your colors, a rounded style, and a built-in icon or your own logo in the middle.</li>
-      <li><strong>Scan counts</strong>See how many times each code is scanned, per day. Nothing about who scanned.</li>
       <li><strong>Pages and contact cards</strong>No website needed: write a simple page with a photo, or a contact card with Call, Text, Email and Save contact buttons.</li>
       <li><strong>Many codes at once</strong>Create a batch to print before you know where they’ll go, or import and export a spreadsheet.</li>
     </ul>
@@ -124,7 +123,7 @@
     <h2>Not a good fit for</h2>
     <ul class="notes">
       <li><strong>Highly sensitive secrets.</strong> Password protection uses strong encryption, but old versions are never deleted and a short password could eventually be guessed. No state secrets, social security numbers, or DNA results please.</li>
-      <li><strong>Marketing analytics.</strong> PermaPath counts scans and nothing more: no locations, no devices, nothing about who scanned.</li>
+      <li><strong>Marketing analytics.</strong> PermaPath doesn’t count scans: no numbers, no locations, nothing about who scanned.</li>
       <li><strong>Changes that must be instant.</strong> Most go live within seconds, but some take up to 20 minutes.</li>
       <li><strong>Big files or full websites.</strong> You can link to anything that’s already online, but new uploads can get expensive, we’re trying to keep this free.</li>
     </ul>
@@ -144,10 +143,10 @@
     <a href="uses.html">Ideas</a>
     <a href="compare.html">Compare</a>
     <a href="print.html">Printing tips</a>
-    <a href="suggest.html">Suggest a feature</a>
     <a href="llms.txt">For AI assistants</a>
     <a href="history.html">Look up a link’s history</a>
     <a href="https://github.com/aylwardc/PermaPath" rel="noopener">Source code (MIT)</a>
+    <a href="../">More tools</a>
   </nav>
 </section>
 
@@ -326,9 +325,14 @@
       </span>
     </div>
     <p class="muted" id="list-status"></p>
+    <div class="draft-note" id="count-notice" hidden>
+      <p id="count-notice-text"></p>
+      <button type="button" id="stop-counting">Stop counting on all my links</button>
+      <p class="error" id="stop-counting-error" hidden></p>
+    </div>
     <ul id="links"></ul>
     <div id="links-table" class="table-scroll" hidden></div>
-    <p class="center small app-footer"><a href="suggest.html" target="_blank" rel="noopener">Suggest a feature</a> · <a href="print.html" target="_blank" rel="noopener">Printing tips</a> · <a href="history.html" target="_blank" rel="noopener">Look up a link’s history</a></p>
+    <p class="center small app-footer"><a href="print.html" target="_blank" rel="noopener">Printing tips</a> · <a href="history.html" target="_blank" rel="noopener">Look up a link’s history</a></p>
   </main>
 </section>
 
@@ -551,8 +555,10 @@
   <ol class="phrase" id="sheet-phrase"></ol>
   <h2>Key</h2>
   <p class="mono" id="sheet-key"></p>
-  <p>To sign in, go to <strong>permapath.link</strong> and choose “Sign in with a recovery phrase instead”, then type the 24 words
-    (the first four letters of each word are enough). Or paste the key into “Sign in with your key”. Both do the same thing.</p>
+  <p>To sign in, open PermaPath’s editor (when this sheet was printed, it was at
+    <strong>tools.christopheraylward.com/permapath</strong>) and choose “Sign in with a recovery phrase instead”, then type the 24 words (the first four letters of each word are enough).
+    Or paste the key into “Sign in with your key”. Both do the same thing. The words and the key work in any copy of
+    PermaPath’s editor, so they still work if it moves to a new address.</p>
   <p>Your codes keep working without this sheet. You only need it to change where they point.</p>
 </section>
 

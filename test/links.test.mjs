@@ -76,12 +76,12 @@ test('links without a destination are created turned off and read back as not se
 });
 
 test('batch codes point at their setup page: not set up, can be turned off, live once set', () => {
-  const tags = linkTags({ name: 'Sticker 01', seq: 100, setup: setupUrl(100), count: true });
-  assert.ok(tags.some((t) => t.name === 'Destination' && t.value === 'https://permapath.link/?setup=100'));
+  const tags = linkTags({ name: 'Sticker 01', seq: 100, setup: setupUrl(100) });
+  assert.ok(tags.some((t) => t.name === 'Destination' && t.value === 'https://tools.christopheraylward.com/permapath/?setup=100'));
   assert.ok(!tags.some((t) => t.name === 'Disabled'), 'on, so scans reach the setup page');
   const [link] = buildLinks([node('L1', tags)]);
   assert.equal(link.destination, '');
-  assert.equal(link.setup, 'https://permapath.link/?setup=100');
+  assert.equal(link.setup, 'https://tools.christopheraylward.com/permapath/?setup=100');
   assert.equal(linkStatus(link), 'not set up');
 
   const off = updateTags({ linkId: 'L1', ...carry(link), disabled: true, seq: 150 });
@@ -95,7 +95,16 @@ test('batch codes point at their setup page: not set up, can be turned off, live
   assert.equal(live.destination, 'https://a.example/');
   assert.equal(live.setup, '');
   assert.equal(linkStatus(live), 'live');
-  // Only the exact setup address counts; other permapath.link pages are ordinary destinations.
+  // Codes made before the editor moved point at permapath.link: still not set up.
+  const [old] = buildLinks([node('L3', linkTags({ setup: 'https://permapath.link/?setup=42', seq: 42 }))]);
+  assert.equal(old.destination, '');
+  assert.equal(old.setup, 'https://permapath.link/?setup=42');
+  assert.equal(linkStatus(old), 'not set up');
+  // Only the exact setup address counts; other pages are ordinary destinations.
+  for (const d of ['https://tools.christopheraylward.com/permapath/?setup=1&x', 'https://tools.christopheraylward.com/?setup=1', 'https://example.com/permapath/?setup=1']) {
+    const [o] = buildLinks([node('L4', linkTags({ destination: d, seq: 1 }))]);
+    assert.equal(o.destination, d);
+  }
   const [other] = buildLinks([node('L2', linkTags({ destination: 'https://permapath.link/?setup=1&x', seq: 1 }))]);
   assert.equal(other.destination, 'https://permapath.link/?setup=1&x');
 });
@@ -150,7 +159,7 @@ test('v3 fields round-trip, and updates using them name the current resolver', a
   const { checkRoutes, carry } = await import('../editor/links.js');
   const routes = checkRoutes([{ os: 'ios', to: 'apps.apple.com/x' }, { days: '51', from: '11:00', until: '15:00', to: 'example.com/lunch' }]);
   assert.deepEqual(routes, [{ to: 'https://apps.apple.com/x', os: 'ios' }, { to: 'https://example.com/lunch', days: '15', from: '11:00', until: '15:00' }]);
-  const v3 = { count: true, message: 'See you next year', offAt: 1_900_000_000_000, routes, tz: 'America/New_York' };
+  const v3 = { message: 'See you next year', offAt: 1_900_000_000_000, routes, tz: 'America/New_York' };
 
   const created = linkTags({ destination: 'https://a.example/', seq: 1, ...v3 });
   assert.ok(!created.some((t) => t.name === 'Resolver'), 'new links embed the current resolver already');
@@ -158,15 +167,28 @@ test('v3 fields round-trip, and updates using them name the current resolver', a
   assert.equal(update.find((t) => t.name === 'Resolver').value, RESOLVER_TX);
   assert.equal(update.find((t) => t.name === 'Time-Zone').value, 'America/New_York');
 
+  assert.ok(![...created, ...update].some((t) => t.name === 'Count'), 'scan counting has ended: Count is never written');
   const [link] = buildLinks([node('L1', created), node('u1', update)]);
   assert.deepEqual(carry(link), { name: '', destination: 'https://a.example/', setup: '', disabled: false, resolver: RESOLVER_TX, kind: '', ...v3, design: {} });
 
   // Turning everything off keeps the resolver (harmless) and drops the tags.
-  const plain = updateTags({ linkId: 'L1', ...carry(link), count: false, message: '', offAt: 0, routes: [], seq: 3 });
+  const plain = updateTags({ linkId: 'L1', ...carry(link), message: '', offAt: 0, routes: [], seq: 3 });
   assert.deepEqual(plain.map((t) => t.name).filter((n) => ['Count', 'Message', 'Off-At', 'Routes', 'Time-Zone'].includes(n)), []);
   assert.ok(plain.some((t) => t.name === 'Resolver'));
   // Device-only rules need no time zone.
   assert.ok(!linkTags({ destination: 'https://a.example/', seq: 1, routes: [routes[0]], tz: 'UTC' }).some((t) => t.name === 'Time-Zone'));
+});
+
+test('scan counting has ended: links that count read back so, and any save drops Count', () => {
+  const counted = [...linkTags({ destination: 'https://a.example/', seq: 1 }), { name: 'Count', value: 'true' }];
+  const [link] = buildLinks([node('L1', counted)]);
+  assert.equal(link.count, true, 'old links with Count: true are recognised');
+  assert.ok(!('count' in carry(link)), 'carry drops it');
+  const saved = updateTags({ linkId: 'L1', ...carry(link), count: true, seq: 2 });
+  assert.ok(!saved.some((t) => t.name === 'Count'), 'even when asked for');
+  const [after] = buildLinks([node('L1', counted), node('u1', saved)]);
+  assert.equal(after.count, false);
+  assert.equal(after.destination, 'https://a.example/');
 });
 
 test('Off-At in the past reads as off; bad rules are rejected with a reason', async () => {

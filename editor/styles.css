@@ -241,7 +241,6 @@ label.day { display: flex; align-items: center; gap: .25rem; margin: 0; font-wei
 .extras { margin: .2rem 0 0; }
 .advanced button.link { white-space: normal; text-align: left; }
 @media (max-width: 480px) { .pair.dates { grid-template-columns: 1fr; gap: 0; } }
-.facts-row { display: contents; }
 /* iOS gives date and time fields a built-in minimum width and centered text,
    so they spilled out of their columns. */
 input[type=date], input[type=time], input[type=datetime-local] { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; min-height: 2.75rem; text-align: left; }
@@ -336,3 +335,5 @@ a.header-btn { border: 1px solid var(--line); background: var(--card); color: va
 /* Draft links prepared by AI assistants */
 .draft-note { margin: 0 0 1rem; padding: .7rem .9rem; border-radius: 8px; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); font-size: .92rem; }
 .draft-note button.link { margin-left: .25rem; }
+#count-notice p { margin: 0 0 .6rem; }
+#count-notice .error { margin: .6rem 0 0; }

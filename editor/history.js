@@ -52,19 +52,6 @@ function describeMain(state) {
   return safeLink(state.destination);
 }
 
-async function loadScans(id) {
-  $('scans').textContent = '…';
-  try {
-    const res = await fetch(`https://permapath.link/api/scans/${id}`, { signal: AbortSignal.timeout(10_000) });
-    const { total, days } = await res.json();
-    const today = new Date().toISOString().slice(0, 10);
-    const n = days.find((d) => d.day === today)?.n || 0;
-    $('scans').textContent = `${total.toLocaleString()} total · ${n.toLocaleString()} today (days in UTC)`;
-  } catch {
-    $('scans').textContent = 'Couldn’t load the count right now.';
-  }
-}
-
 const CHIPS = { live: ['live', 'Live'], off: ['off', 'Off'], 'not set up': ['off', 'Not set up'] };
 
 // Accepts a bare ID or any URL with ?l=<id> (QR URL, history URL, editor link).
@@ -118,8 +105,6 @@ async function show(id, { scrollTop = false } = {}) {
   $('now').replaceChildren(describe(link.current));
   $('qr-url').textContent = `QR code: ${linkUrl(id)}`;
   $('created').textContent = when(link.created);
-  $('scans-row').hidden = !link.current.count;
-  if (link.current.count) loadScans(id);
   $('owner').textContent = link.owner;
   $('count').textContent = `(${link.history.length})`;
   $('timeline').replaceChildren(...link.history.map((state, i) => h('li', {},

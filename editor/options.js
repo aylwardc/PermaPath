@@ -1,4 +1,4 @@
-// "More options" on the create form and edit dialog: scan counting, turning
+// "More options" on the create form and edit dialog: turning
 // off on a date (with a message), and routing rules by device and time.
 // Builds its own fields inside a <details> element; no network here.
 import { checkRoutes, MESSAGE_MAX, ROUTES_MAX } from './links.js';
@@ -54,12 +54,6 @@ export function optionsFields(details) {
   const id = (name) => `${details.id}-${name}`;
   const summary = h('summary', {}, 'More options', h('span', { class: 'muted small summary-note' }));
 
-  // Scan counting
-  const count = h('input', { type: 'checkbox', role: 'switch', class: 'switch-input', id: id('count') });
-  const countBox = h('div', { class: 'opt' },
-    h('label', { class: 'switch' }, count, ' Count scans'),
-    h('p', { class: 'muted small' }, 'See how many times the code is scanned. Only a daily total is kept, nothing about who scanned.'));
-
   // Turn off on a date, with a message
   const offOn = h('input', { type: 'checkbox', role: 'switch', class: 'switch-input', id: id('off-on') });
   const offAt = h('input', { type: 'datetime-local', id: id('off-at'), 'aria-label': 'Turn off at' });
@@ -89,7 +83,7 @@ export function optionsFields(details) {
   const error = h('p', { class: 'error', hidden: true });
 
   details.classList.add('advanced');
-  details.replaceChildren(summary, h('div', { class: 'advanced-body' }, countBox, offBox, lockedNote, routesBox, error));
+  details.replaceChildren(summary, h('div', { class: 'advanced-body' }, offBox, lockedNote, routesBox, error));
 
   let kept = []; // rules this form can't show (e.g. made with the CLI), saved unchanged
 
@@ -127,7 +121,6 @@ export function optionsFields(details) {
 
   function updateSummary() {
     const on = [];
-    if (count.checked) on.push('counting scans');
     if (offOn.checked && offAt.value) on.push('turns off on a date');
     if (ios.value.trim() || android.value.trim() || timeList.children.length || kept.length) on.push('different links');
     summary.querySelector('.summary-note').textContent = on.length ? ` · ${on.join(', ')}` : '';
@@ -159,7 +152,6 @@ export function optionsFields(details) {
         if (offOn.checked && !off) throw new Error('Choose when the link turns off.');
         const checked = checkRoutes(routes);
         return {
-          count: count.checked,
           offAt: off,
           message: message.value.trim(),
           routes: checked,
@@ -171,7 +163,6 @@ export function optionsFields(details) {
       }
     },
     set(state = {}, { locked = false } = {}) {
-      count.checked = !!state.count;
       offOn.checked = !!state.offAt;
       offAtRow.hidden = !state.offAt;
       offAt.value = toLocalInput(state.offAt);

@@ -10,7 +10,7 @@ import path from 'node:path';
 export const VERSION = '0.1.6'; // the last version: these packages get no more releases
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const out = path.join(root, 'dist/npm');
+const defaultOut = path.join(root, 'dist/npm');
 const NOTICE = '// Includes QR Code Generator for JavaScript, Copyright (c) 2009 Kazuhiko Arase, MIT license.';
 const common = {
   name: undefined, version: VERSION, license: 'MIT', type: 'module', engines: { node: '>=22' },
@@ -26,7 +26,8 @@ async function bundle(entry, file, banner) {
   });
 }
 
-export async function buildNpm() {
+// out: where to build (default dist/npm; tests that run side by side pass their own).
+export async function buildNpm({ out = defaultOut } = {}) {
   fs.rmSync(out, { recursive: true, force: true });
   const packages = {
     permapath: {

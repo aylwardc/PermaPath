@@ -9,7 +9,7 @@ import { base58Encode, base64url } from '../editor/arweave.js';
 
 const ID = '[A-Za-z0-9_-]{43}';
 const GATEWAY = /^https:\/\/(?:[a-z0-9]+\.)?(arweave\.net|turbo-gateway\.com|ardrive\.net)$/;
-const UPLOAD = /^https:\/\/(upload\.ardrive\.io\/v1\/tx|upload\.services\.ar\.io\/v1\/tx|up\.arweave\.net\/tx|permapath\.link\/api\/upload)$/;
+const UPLOAD = /^https:\/\/(upload\.ardrive\.io\/v1\/tx|upload\.services\.ar\.io\/v1\/tx|up\.arweave\.net\/tx)$/;
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
 
 const le = (bytes, at, n) => { let v = 0; for (let i = n - 1; i >= 0; i--) v = v * 256 + bytes[at + i]; return v; };
@@ -70,7 +70,6 @@ async function parseItem(bytes) {
 export function createFakeArweave() {
   const items = new Map();
   const passedThrough = new Set(); // non-local hosts it let through, to spot leaks
-  const suggestions = []; // what /api/suggest received
 
   function search({ query, variables = {} }) {
     const varOrList = (text) => (text.startsWith('$') ? variables[text.slice(1)] : JSON.parse(text));
@@ -109,7 +108,7 @@ export function createFakeArweave() {
     const u = new URL(url);
     const origin = `${u.protocol}//${u.host}`;
     const target = `${u.host}${u.pathname}`;
-    if (method === 'OPTIONS' && (UPLOAD.test(`https://${target}`) || u.pathname.endsWith('/graphql') || u.pathname.startsWith('/api/'))) {
+    if (method === 'OPTIONS' && (UPLOAD.test(`https://${target}`) || u.pathname.endsWith('/graphql'))) {
       return { status: 204, headers: CORS, body: '' };
     }
     if (method === 'POST' && UPLOAD.test(`https://${target}`)) {
@@ -118,18 +117,11 @@ export function createFakeArweave() {
       // up.arweave.net replies without an "id", which is how the editor knows it was slow.
       return json(u.host === 'up.arweave.net' ? { 'bundle-status': 'complete' } : { id: item.id, timestamp: Date.now() });
     }
-    if (method === 'POST' && (u.pathname === '/graphql' || /^\/api\/graphql\/\w+$/.test(u.pathname))) {
+    if (method === 'POST' && u.pathname === '/graphql') {
       return json(search(JSON.parse(Buffer.from(body).toString('utf8'))));
     }
-    if (u.host === 'permapath.link' && u.pathname === '/api/scan') return { status: 204, headers: CORS, body: '' };
-    if (u.host === 'permapath.link' && u.pathname === '/api/suggest' && method === 'POST') {
-      suggestions.push(JSON.parse(Buffer.from(body).toString('utf8')));
-      return json({ ok: true });
-    }
-    if (u.host === 'permapath.link' && u.pathname === '/api/scans') return json({ counts: Object.fromEntries((u.searchParams.get('l') || '').split(',').filter(Boolean).map((l) => [l, 0])) });
-    if (u.host === 'permapath.link' && u.pathname.startsWith('/api/scans/')) return json({ link: u.pathname.split('/').pop(), total: 0, days: [] });
     const raw = new RegExp(`^/(?:raw/|api/raw/)?(${ID})$`).exec(u.pathname);
-    if ((method === 'GET' || method === 'HEAD') && raw && (GATEWAY.test(origin) || u.host === 'permapath.link')) {
+    if ((method === 'GET' || method === 'HEAD') && raw && GATEWAY.test(origin)) {
       const item = items.get(raw[1]);
       if (!item) return null; // not ours (e.g. the real resolver): let it through
       const type = item.tags.find((t) => t.name === 'Content-Type')?.value || 'application/octet-stream';
@@ -141,7 +133,6 @@ export function createFakeArweave() {
   return {
     items,
     passedThrough,
-    suggestions,
     handle,
     // Browser side: every request in the context goes through the fake first.
     async install(context) {

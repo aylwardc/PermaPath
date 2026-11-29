@@ -13,14 +13,13 @@ export const UPLOAD_URL = 'https://upload.ardrive.io/v1/tx';
 export const FALLBACK_UPLOAD_URL = 'https://up.arweave.net/tx';
 // Every record is signature-checked, so any endpoint is safe to use; more
 // endpoints just means fresher results and fewer outages.
+// (permagate.io was dropped 2026-11-29: its certificate no longer matches its name.)
 export const GRAPHQL_ENDPOINTS = [
   'https://arweave.net/graphql',
   'https://arweave-search.goldsky.com/graphql',
-  'https://permagate.io/graphql',
   'https://frostor.xyz/graphql',
 ];
-// Network settings. The editor uses these defaults; the CLI routes through
-// permapath.link first (see lib/permapath.js) so agents only contact one domain.
+// Network settings. The editor uses these defaults.
 let uploadUrls = [UPLOAD_URL, FALLBACK_UPLOAD_URL];
 // Where to download a record's body when it has one (older records only).
 let rawBase = 'https://arweave.net/raw';
@@ -288,8 +287,7 @@ export async function upload(item) {
     let body = {};
     try { body = await res.json(); } catch { /* not JSON: fine */ }
     if (body.id && body.id !== item.id) throw new Error('Upload returned an unexpected ID');
-    // slow: Turbo replies with the ID; up.arweave.net (the fallback, also behind
-    // the permapath.link relay) doesn't, and its uploads take minutes to appear.
+    // slow: Turbo replies with the ID; up.arweave.net (the fallback) doesn't, and its uploads take minutes to appear.
     return { ...body, id: item.id, slow: !body.id };
   }
   throw lastError || new Error('Upload failed');

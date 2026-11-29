@@ -14,9 +14,12 @@ registry: just Arweave data items and gateway GraphQL.
   intact). Its `/api` endpoints still answer for installed copies of the tools below.
 - Scan counting and the suggestion box have ended.
 - The npm packages `permapath` and `permapath-mcp` are deprecated and no longer maintained.
+  Their last version, 0.1.6, talks only to the Arweave services, never writes `Count`, and
+  builds draft and setup links at the editor's new address.
 - This repo holds the protocol, the resolver's source, the library, the command line tool, the
-  MCP server and the Worker. `editor/` here is the earlier copy of the editor; it is no longer
-  the one that is served.
+  MCP server and the Worker. `editor/` here is a copy of the served editor as of the 0.1.6
+  packages (the library builds on its protocol modules); the served site's own repository is
+  its source, and editor changes are not made here.
 
 ## Live
 
@@ -47,7 +50,8 @@ registry: just Arweave data items and gateway GraphQL.
   the browser; no server is involved. Link records carry `Kind: locked`. Strong passwords are
   recommended, not enforced.
 - **Not set up:** batch codes (and blank CSV rows) are created pointing at
-  `https://permapath.link/?setup=<Seq>`, their own creation `Seq` (the link ID can't be known
+  `https://tools.christopheraylward.com/permapath/?setup=<Seq>` (codes made before the editor
+  moved use `https://permapath.link/?setup=<Seq>`; both read back the same way), their own creation `Seq` (the link ID can't be known
   before signing). Scanning one opens the editor, which, after sign-in, opens the setup form of
   the key's link created at that `Seq`; saving a destination makes it live. The editor and
   library read that address back as "not set up" (`setup` field, empty `destination`), so links
@@ -64,7 +68,7 @@ registry: just Arweave data items and gateway GraphQL.
   any endpoint. Older records with a body are verified by downloading it. A bad
   endpoint can at most hide the newest update; it can't invent one.
 - **Endpoints:** the serving gateway, arweave.net, Goldsky, permagate.io and
-  frostor.xyz, queried in parallel. Browsers without WebCrypto Ed25519 (pre-2023
+  frostor.xyz, queried in parallel (the editor and library no longer use permagate.io). Browsers without WebCrypto Ed25519 (pre-2023
   Safari, pre-mid-2025 Chrome) fall back to trusting them in that priority order.
 - **Upgrades:** if a link's newest record has `Resolver: <TX>`, the resolver
   forwards the scan to that newer resolver page (max 3 hops), unless it names the
@@ -72,27 +76,28 @@ registry: just Arweave data items and gateway GraphQL.
   on later edits, and sets it to the current resolver whenever a record uses a v3 tag.
 - **v3 tags** (resolver v3; older resolvers ignore them, hence the `Resolver` tag):
   `Count: true` makes the resolver ping `permapath.link/api/scan?l=<id>` with
-  `sendBeacon` after the lookup (never delaying the redirect); `Off-At: <unix ms>`
+  `sendBeacon` after the lookup (never delaying the redirect; scan counting has ended, nothing
+  writes `Count` any more, and every update drops it); `Off-At: <unix ms>`
   turns the link off from then on; `Message` is shown while it's off; `Routes` is a
   JSON list of rules, first match wins, else `Destination`: `{ "to": URL }` plus any of
   `os` (`ios`/`android`), `after`/`before` (unix ms), `days` (`"12345"`, 0 = Sunday)
   and `from`/`until` (`"HH:MM"`, in the `Time-Zone` tag's IANA zone). A rule with an
-  unknown condition is skipped. The editor and CLI turn scan counting on for new links.
+  unknown condition is skipped.
 - **QR design** (editor-only, resolvers ignore it): a `Design` tag with JSON `{ fg, bg,
   transparent, style: square|rounded, label, frame: square|rounded|bar, icon: <built-in name>, logo: https://arweave.net/<image>, sturdy }`.
   A logo, icon or `sturdy` uses error correction H (denser: 57 vs 45 modules). The rounded style
   draws the finder and alignment patterns solid; every style is decode-tested.
-- **Draft links:** `permapath.link/?new&dest=…&name=…` (or `?edit=<id>&…`) opens the editor with
+- **Draft links:** `https://tools.christopheraylward.com/permapath/?new&dest=…&name=…` (or `?edit=<id>&…`) opens the editor with
   a new link or a change filled in, including type, options, routing and QR design (`editor/drafts.js`).
   The draft waits in `sessionStorage` through sign-in; nothing is saved until the user taps Create or
   Save. Made by AI assistants per `llms.txt`, `draftLinkUrl()` in the library, or the MCP `draft_link` tool.
 - **Center icons:** 21 outline icons from Tabler Icons (MIT), vendored in `editor/vendor/icons.mjs`.
 - **Feature suggestions (closed; `/api/suggest` now answers 410):** `suggest.html` (also pre-filled by AI assistants via
-  `?source=ai&text=…`), `permapath suggest` and the MCP `suggest_feature` tool post to
-  `/api/suggest`. The Worker keeps them privately in a `SuggestionBox` Durable Object (salted
+  `?source=ai&text=…`), `permapath suggest` and the MCP `suggest_feature` tool posted to
+  `/api/suggest` (all three are gone or answer "Suggestions are closed." since 0.1.6). The Worker keeps them privately in a `SuggestionBox` Durable Object (salted
   IP hash for a 5-per-hour limit, a honeypot field, 200 a day overall); goodspeed fetches new ones
   with the `SUGGEST_ADMIN_KEY` Worker secret and emails each to Chris.
-- **Scan counts:** the Worker keeps a daily total per link (UTC days) in one
+- **Scan counts (ended):** the Worker keeps a daily total per link (UTC days) in one
   SQLite-backed Durable Object: no IPs, no cookies. Public, unauthenticated, so
   approximate: `GET /api/scans?l=<id>,<id>` (totals, up to 100),
   `/api/scans/<id>` (per day), `/api/scans/summary` (all links).
@@ -111,7 +116,7 @@ registry: just Arweave data items and gateway GraphQL.
 | Path | What |
 |---|---|
 | `resolver/index.html` | The page every QR code points at. Single file, no dependencies. |
-| `editor/` | Static site for creating/editing links, plus `history.html?l=<id>` (public, verified change history of any link) and `llms.txt` (instructions for AI assistants: draft links and CSVs for the user to approve). `drafts.js` = draft links (`?new&dest=…`, `?edit=<id>&…`) that open the form filled in. `arweave.js` = keys, ANS-104, upload, GraphQL; `links.js` = protocol; `app.js` = UI. |
+| `editor/` | A copy of the served editor (not its source). Static site for creating/editing links, plus `history.html?l=<id>` (public, verified change history of any link) and `llms.txt` (instructions for AI assistants: draft links and CSVs for the user to approve). `drafts.js` = draft links (`?new&dest=…`, `?edit=<id>&…`) that open the form filled in. `arweave.js` = keys, ANS-104, upload, GraphQL; `links.js` = protocol; `app.js` = UI. |
 | `scripts/deploy.mjs` | Uploads the resolver to Arweave (signs with `.data/deploy-key`, gitignored). Its `editor` mode is retired. |
 | `worker/` | Cloudflare Worker for permapath.link: redirects every page to the editor's new address (query kept), answers `/cli.mjs` with 410 Gone, and still relays `/api` for installed copies of the CLI and MCP server and for already-printed codes that ping it (`/api/suggest` answers 410). |
 | `test/` | Unit tests (`npm test`) and live browser tests (`node test/browser.mjs`). |
@@ -119,7 +124,8 @@ registry: just Arweave data items and gateway GraphQL.
 
 ## Scripts and command line
 
-`lib/permapath.js` is the same protocol code as the editor, packaged for Node 22+, and
+`lib/permapath.js` is the same protocol code as the editor, packaged for Node 22+; it talks only
+to the Arweave services (GraphQL indexes, Turbo with `up.arweave.net` as fallback, the gateways), and
 `cli/permapath.mjs` wraps it. `npm run build:cli` builds a single-file bundle, `dist/cli.mjs`
 (the copy once served at permapath.link/cli.mjs is withdrawn: that address answers 410 Gone).
 Use them to update links automatically, for example
@@ -130,8 +136,7 @@ export PERMAPATH_KEY=...                  # or --key-file path/to/key
 node cli/permapath.mjs create https://example.com/menu --name "Menu"
 node cli/permapath.mjs set <link-id> https://example.com/menu-v2
 node cli/permapath.mjs show <link-id>     # current destination and history, no key needed
-node cli/permapath.mjs scans <link-id>    # scan count per day
-node cli/permapath.mjs help               # also: keygen, phrase, batch, list, rename, off, on, off-at, message, rules, count, page, edit-page, lock, unlock, qr, --json
+node cli/permapath.mjs help               # also: keygen, phrase, batch, list, rename, off, on, off-at, message, rules, page, edit-page, lock, unlock, qr, --json
 ```
 
 ```js
@@ -147,10 +152,10 @@ await updateLink(key, id, { destination: 'https://example.com/v2' });
 **`permapath`** (the CLI as `npx permapath …`, and the library as `import … from 'permapath'`)
 and **`permapath-mcp`** (`mcp/server.mjs`, a local MCP server for Claude Desktop, ChatGPT
 desktop, Cursor and others; read-only tools without a key, create/update tools with
-`PERMAPATH_KEY`). Package READMEs live in `packages/`. Published on npm since 2026-10-07.
+`PERMAPATH_KEY`). Package READMEs live in `packages/`. Published on npm since 2026-10-07; both
+are deprecated and no longer maintained, and 0.1.6 is their last version (no more releases).
 `npm run publish:npm` stages both for approval on npmjs.com (needs a stage-only `NPM_STAGE_TOKEN`
-in `.env`; `-- --dry` to check); bump `VERSION` in `scripts/build-npm.mjs` and `SERVER_INFO` in
-`mcp/server.mjs` first.
+in `.env`; `-- --dry` to check).
 
 ## Develop
 
@@ -158,10 +163,10 @@ in `.env`; `-- --dry` to check); bump `VERSION` in `scripts/build-npm.mjs` and `
 npm ci
 npm test                         # unit tests, offline
 node test/make-fixtures.mjs      # once: real links for the resolver test (wait ~10 min)
-node test/browser.mjs            # browser tests; editor tests use a fake Arweave (test/fake-arweave.mjs)
+node test/browser.mjs            # browser tests; editor tests use a fake Arweave (test/fake-arweave.mjs) and block permapath.link
 LIVE=1 node test/browser.mjs editor     # editor tests against the real network (before a release)
 BROWSER=webkit node test/browser.mjs    # same tests on WebKit (Safari's engine)
-cd editor && python3 -m http.server 8090   # run the editor locally
+cd editor && python3 -m http.server 8090   # run this copy of the editor locally
 node scripts/make-print-test.mjs  # rebuild editor/print-test-*.pdf (the printable size test)
 node scripts/stats.mjs          # usage stats from public data (emailed weekly from ~/python_scripts)
 ```

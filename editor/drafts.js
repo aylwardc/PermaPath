@@ -3,8 +3,8 @@
 // Nothing is saved until the user presses Create or Save, so their own key signs
 // and the assistant never needs one.
 //
-//   https://permapath.link/?new&dest=https://example.com/menu&name=Menu
-//   https://permapath.link/?edit=<link-id>&dest=https://example.com/menu-v2
+//   https://tools.christopheraylward.com/permapath/?new&dest=https://example.com/menu&name=Menu
+//   https://tools.christopheraylward.com/permapath/?edit=<link-id>&dest=https://example.com/menu-v2
 //
 // Parameters (all optional except as noted):
 //   new | edit=<id>   create a link, or change one the user owns (one is required)
@@ -16,11 +16,12 @@
 //   title, text       page title and text; text is also a contact card's note or an event's details
 //   contact_name, role, phone, email, website, address        (type contact)
 //   event_name, start, end, location   (type event; start/end ISO 8601, e.g. 2026-11-01T19:00)
-//   count             1 or 0: count scans (new links count by default)
 //   off_at            ISO 8601 date and time to turn off; message: shown while off
 //   ios, android      other destinations for iPhone/iPad and Android users
 //   rules             JSON list of routing rules, as in the CLI's `rules` command
 //   qr                JSON QR design, e.g. {"label":"Scan for the menu","frame":"bar","icon":"menu"}
+
+import { EDITOR_BASE } from './config.js';
 
 const ID = /^[A-Za-z0-9_-]{43}$/;
 const TYPES = ['url', 'page', 'contact', 'event'];
@@ -47,7 +48,6 @@ export function parseDraft(search) {
     const v = p.get(f);
     if (v != null && v !== '') draft[f] = v.slice(0, MAX);
   }
-  if (p.get('count') === '0' || p.get('count') === '1') draft.count = p.get('count') === '1';
   const rules = json(p.get('rules'));
   if (Array.isArray(rules)) draft.rules = rules.slice(0, 10);
   const qr = json(p.get('qr'));
@@ -56,7 +56,7 @@ export function parseDraft(search) {
 }
 
 /** Builds a draft link (for the CLI, the MCP server and assistants). */
-export function draftUrl(draft, base = 'https://permapath.link/') {
+export function draftUrl(draft, base = EDITOR_BASE) {
   const p = new URLSearchParams();
   if (draft.mode === 'edit' || draft.linkId) p.set('edit', draft.linkId);
   else p.set('new', '');
@@ -70,7 +70,6 @@ export function draftUrl(draft, base = 'https://permapath.link/') {
 /** The More options state a draft asks for (merged over the link's current options). */
 export function draftOptions(draft) {
   const out = {};
-  if (draft.count !== undefined) out.count = draft.count;
   if (draft.off_at !== undefined) {
     const t = Date.parse(draft.off_at);
     if (!Number.isNaN(t)) out.offAt = t;

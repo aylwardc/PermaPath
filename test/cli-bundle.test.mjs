@@ -1,4 +1,4 @@
-// The single-file CLI agents download (dist/cli.mjs, served at /cli.mjs).
+// The single-file CLI bundle (dist/cli.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

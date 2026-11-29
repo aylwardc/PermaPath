@@ -3,7 +3,7 @@
 // It runs on the user's own computer over stdio, so their key never leaves it.
 //
 // The key is optional: without one, only read-only tools are offered (look up
-// any link, its scan count, its QR code). With PERMAPATH_KEY (a key or a
+// any link, its QR code, a draft link for the user to save). With PERMAPATH_KEY (a key or a
 // 24-word recovery phrase), or PERMAPATH_KEY_FILE, it can also create and
 // change links. Suggest a separate key for AI use: anyone with a key controls
 // its links, permanently.
@@ -11,10 +11,10 @@
 // Protocol: JSON-RPC 2.0 messages, one per line on stdin/stdout (MCP stdio).
 import fs from 'node:fs';
 import {
-  loadKey, createLink, updateLink, listLinks, getLink, getScans, createPage, linkUrl, linkStatus, linkQrSvgDesigned, uploadStatus, suggestFeature, draftLinkUrl,
+  loadKey, createLink, updateLink, listLinks, getLink, createPage, linkUrl, linkStatus, linkQrSvgDesigned, uploadStatus, draftLinkUrl, EDITOR_URL,
 } from '../lib/permapath.js';
 
-export const SERVER_INFO = { name: 'permapath', version: '0.1.5' }; // keep in step with VERSION in scripts/build-npm.mjs
+export const SERVER_INFO = { name: 'permapath', version: '0.1.6' }; // keep in step with VERSION in scripts/build-npm.mjs
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const LINK_ID = { type: 'string', description: 'The 43-character link ID (the part after ?l= in a PermaPath QR link).', pattern: '^[A-Za-z0-9_-]{43}$' };
@@ -23,7 +23,7 @@ const PERMANENT = 'Everything written is permanent and public (except what a pas
 const describeLink = (s) => ({
   destination: s.kind === 'locked' ? '(password protected)' : s.destination || '(not set up)',
   kind: s.kind || 'web address', status: linkStatus(s), name: s.name,
-  ...(s.count ? { counting_scans: true } : {}), ...(s.offAt ? { turns_off_at: new Date(s.offAt).toISOString() } : {}),
+  ...(s.offAt ? { turns_off_at: new Date(s.offAt).toISOString() } : {}),
   ...(s.routes?.length ? { rules: s.routes } : {}),
 });
 
@@ -42,18 +42,13 @@ export const TOOLS = {
       };
     },
   },
-  get_scans: {
-    description: 'How many times a link\'s QR code has been scanned (total and per day, UTC). Only links with scan counting on are counted.',
-    inputSchema: { type: 'object', properties: { link_id: LINK_ID }, required: ['link_id'] },
-    run: ({ link_id }) => getScans(link_id),
-  },
   get_qr_svg: {
     description: 'The QR code for a link as SVG markup (print-ready, with the link\'s saved design). Save it to a .svg file to print or share.',
     inputSchema: { type: 'object', properties: { link_id: LINK_ID }, required: ['link_id'] },
     async run({ link_id }) { return { svg: await linkQrSvgDesigned(link_id) }; },
   },
   draft_link: {
-    description: 'A link that opens PermaPath with a new link (or a change to one of the user\'s links) already filled in. The user checks it and taps Create or Save, so their own key signs it; no key needed here. Use this when no key is configured, or the user would rather approve each change. Give the user the url.',
+    description: `A link that opens the PermaPath editor (${EDITOR_URL}) with a new link (or a change to one of the user\'s links) already filled in. The user checks it and taps Create or Save, so their own key signs it; no key needed here. Use this when no key is configured, or the user would rather approve each change. Give the user the url.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -67,7 +62,6 @@ export const TOOLS = {
         event_name: { type: 'string' },
         start: { type: 'string', description: 'Event start, ISO 8601 local time, e.g. 2026-11-01T19:00' },
         end: { type: 'string' }, location: { type: 'string' },
-        count_scans: { type: 'boolean' },
         off_at: { type: 'string', description: 'ISO 8601 date and time to turn off.' },
         message: { type: 'string', description: 'Shown while the link is off.' },
         ios: { type: 'string', description: 'Other destination for iPhone and iPad users.' },
@@ -76,24 +70,9 @@ export const TOOLS = {
         qr: { type: 'object', description: 'QR design: { fg, bg, transparent, style: square|rounded, label, frame: square|rounded|bar, icon, sturdy }.' },
       },
     },
-    run({ link_id, destination, count_scans, ...rest }) {
-      const url = draftLinkUrl({ linkId: link_id, dest: destination, count: count_scans, ...rest });
+    run({ link_id, destination, count_scans: _ignored, ...rest }) {
+      const url = draftLinkUrl({ linkId: link_id, dest: destination, ...rest });
       return { url, note: 'Nothing is saved until the user opens this, signs in, and taps Create or Save.' };
-    },
-  },
-  suggest_feature: {
-    description: 'Send a feature suggestion to the PermaPath team when the user wants something PermaPath can\'t do. Ask the user first and show them the text you\'ll send; include their email only if they offer it (to be told when it\'s done). Private: never published.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        text: { type: 'string', description: 'What the user would like PermaPath to do, in plain words.' },
-        email: { type: 'string', description: 'Optional, only if the user wants to be told when it\'s done.' },
-      },
-      required: ['text'],
-    },
-    async run({ text, email = '' }) {
-      await suggestFeature({ text, email, source: 'mcp' });
-      return { sent: true, note: 'Thanks the user: the PermaPath team reads every suggestion.' };
     },
   },
   list_links: {
@@ -105,20 +84,19 @@ export const TOOLS = {
     },
   },
   create_link: {
-    description: `Create a link (and QR code) that points at a web address and can be repointed later. Returns its ID and the QR URL to print. Scans are counted unless count_scans is false. ${PERMANENT}`,
+    description: `Create a link (and QR code) that points at a web address and can be repointed later. Returns its ID and the QR URL to print. ${PERMANENT}`,
     inputSchema: {
       type: 'object',
       properties: {
         destination: { type: 'string', description: 'Web address to send people to, e.g. https://example.com/menu' },
         name: { type: 'string', description: 'Optional name (public).' },
         password: { type: 'string', description: 'Optional password: people need it to see where the link goes. Suggest four or more random words, and tell the user.' },
-        count_scans: { type: 'boolean', description: 'Count scans (default true).' },
       },
       required: ['destination'],
     },
     needsKey: true,
-    async run({ destination, name = '', password = '', count_scans = true }, key) {
-      return createLink(key, { destination, name, password, count: count_scans });
+    async run({ destination, name = '', password = '' }, key) {
+      return createLink(key, { destination, name, password });
     },
   },
   create_page: {
@@ -140,7 +118,7 @@ export const TOOLS = {
     },
   },
   update_link: {
-    description: 'Change one of the key\'s links: where it points, its name, turn it on or off, an automatic turn-off time with a message, or scan counting. Only the fields given change. The printed QR code stays the same.',
+    description: 'Change one of the key\'s links: where it points, its name, turn it on or off, or an automatic turn-off time with a message. Only the fields given change. The printed QR code stays the same.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -150,19 +128,17 @@ export const TOOLS = {
         on: { type: 'boolean', description: 'false turns the link off (scans show a "turned off" message); true turns it back on.' },
         off_at: { type: 'string', description: 'ISO 8601 date and time to turn off automatically, or "none" to clear.' },
         message: { type: 'string', description: 'Shown while the link is off ("" clears it).' },
-        count_scans: { type: 'boolean' },
       },
       required: ['link_id'],
     },
     needsKey: true,
-    async run({ link_id, destination, name, on, off_at, message, count_scans }, key) {
+    async run({ link_id, destination, name, on, off_at, message }, key) {
       const changes = {};
       if (destination !== undefined) changes.destination = destination;
       if (name !== undefined) changes.name = name;
       if (on !== undefined) changes.disabled = !on;
       if (off_at !== undefined) changes.offAt = off_at === 'none' ? 0 : off_at;
       if (message !== undefined) changes.message = message;
-      if (count_scans !== undefined) changes.count = count_scans;
       if (!Object.keys(changes).length) return { error: 'Nothing to change.' };
       const r = await updateLink(key, link_id, changes);
       return { link_id, qr_url: linkUrl(link_id), ...describeLink(r), note: 'Changes usually go live within a minute.' };

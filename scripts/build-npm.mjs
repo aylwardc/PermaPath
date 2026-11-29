@@ -2,19 +2,19 @@
 // bundled, dependency-free file plus package.json, README and LICENSE:
 //   permapath      the CLI (bin) and the library (import 'permapath')
 //   permapath-mcp  the MCP server (bin)
-// Publish (needs NPM_TOKEN in .env): npm run publish:npm
+// Publish: npm run publish:npm (see scripts/publish-npm.mjs). 0.1.6 is the last version.
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const VERSION = '0.1.5'; // bump before each publish
+export const VERSION = '0.1.6'; // the last version: these packages get no more releases
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const out = path.join(root, 'dist/npm');
 const NOTICE = '// Includes QR Code Generator for JavaScript, Copyright (c) 2009 Kazuhiko Arase, MIT license.';
 const common = {
   name: undefined, version: VERSION, license: 'MIT', type: 'module', engines: { node: '>=22' },
-  author: 'Christopher Aylward', homepage: 'https://permapath.link',
+  author: 'Christopher Aylward', homepage: 'https://tools.christopheraylward.com/permapath/',
   repository: { type: 'git', url: 'git+https://github.com/aylwardc/PermaPath.git' },
   bugs: { url: 'https://github.com/aylwardc/PermaPath/issues' },
 };
@@ -35,8 +35,8 @@ export async function buildNpm() {
       bin: { permapath: 'cli.mjs' }, exports: { '.': './index.mjs' }, main: './index.mjs',
       files: ['cli.mjs', 'index.mjs', 'README.md', 'LICENSE'],
       async bundles(dir) {
-        await bundle('cli/permapath.mjs', path.join(dir, 'cli.mjs'), '// PermaPath CLI. https://permapath.link');
-        await bundle('lib/permapath.js', path.join(dir, 'index.mjs'), '// PermaPath library. https://permapath.link');
+        await bundle('cli/permapath.mjs', path.join(dir, 'cli.mjs'), '// PermaPath CLI. https://tools.christopheraylward.com/permapath/');
+        await bundle('lib/permapath.js', path.join(dir, 'index.mjs'), '// PermaPath library. https://tools.christopheraylward.com/permapath/');
       },
     },
     'permapath-mcp': {
@@ -45,7 +45,7 @@ export async function buildNpm() {
       bin: { 'permapath-mcp': 'server.mjs' },
       files: ['server.mjs', 'README.md', 'LICENSE'],
       async bundles(dir) {
-        await bundle('mcp/bin.mjs', path.join(dir, 'server.mjs'), '// PermaPath MCP server. https://permapath.link');
+        await bundle('mcp/bin.mjs', path.join(dir, 'server.mjs'), '// PermaPath MCP server. https://tools.christopheraylward.com/permapath/');
       },
     },
   };

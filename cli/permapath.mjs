@@ -3,20 +3,23 @@
 import fs from 'node:fs';
 import {
   generateKey, loadKey, recoveryPhrase, createLink, createBatch, listLinks, getLink, updateLink, linkUrl, linkQrSvg, linkStatus,
-  lockLink, unlockLink, revealLink, createPage, editPage, readPage, getScans, uploadStatus, linkQrSvgDesigned, suggestFeature,
+  lockLink, unlockLink, revealLink, createPage, editPage, readPage, uploadStatus, linkQrSvgDesigned, EDITOR_URL,
 } from '../lib/permapath.js';
 
+const SCANS_ENDED = 'Scan counting has ended.';
+
 const HELP = `PermaPath: QR codes you never have to reprint.
+This tool is no longer maintained; 0.1.6 is its last version. Printed codes keep
+working. The editor: ${EDITOR_URL}
 
 Usage: permapath <command> [options]
 
   keygen                         Print a new key (store it somewhere safe)
   phrase                         Print your key's 24-word recovery phrase (a paper
                                  backup; works anywhere the key does)
-  create <url> [--name N] [--password P] [--no-count]
+  create <url> [--name N] [--password P]
                                  Create a link (optionally password protected);
-                                 prints its ID and QR URL. Scans are counted
-                                 unless --no-count
+                                 prints its ID and QR URL
   page <title> [--text T | --text-file F] [--photo F] [--name N] [--password P]
                                  Create a link to a simple page you write
   edit-page <link-id> [--title T] [--text T | --text-file F] [--photo F | --no-photo]
@@ -29,12 +32,10 @@ Usage: permapath <command> [options]
   off <link-id> | on <link-id>   Turn a link off or back on
   lock <link-id> --password P    Password-protect a link, or change its password
   unlock <link-id>               Remove password protection
-  suggest <text> [--email E]     Send a feature suggestion to the PermaPath team
-                                 (private; --email to hear when it's done)
   qr <link-id> [--plain]         Print the link's QR code as SVG, with its saved
                                  design (--plain: black on white)
-  scans <link-id>                Scan count: total and per day (UTC)
-  count <link-id> on|off         Turn scan counting on or off
+  count <link-id> off            Remove an old link's scan counting setting
+                                 (scan counting has ended)
   off-at <link-id> <date|none> [--message M]
                                  Turn the link off automatically at a date and
                                  time (ISO 8601, e.g. 2026-12-31T23:00-05:00)
@@ -112,7 +113,7 @@ async function main() {
       return out(phrase, { phrase });
     }
     case 'create': {
-      const r = await createLink(await key(opts), { destination: need(rest[0], 'URL'), name: opts.name || '', password: opts.password || '', count: !opts['no-count'] });
+      const r = await createLink(await key(opts), { destination: need(rest[0], 'URL'), name: opts.name || '', password: opts.password || '' }); // --no-count: accepted, does nothing
       return out(`${r.id}\n${r.url}`, r);
     }
     case 'page': {
@@ -161,7 +162,6 @@ async function main() {
         `QR URL:  ${linkUrl(link.id)}`,
         `Now:     ${describe(link.current)}`,
         ...(unlocksText ? [`Unlocks: ${unlocksText}`] : []),
-        ...(link.current.count ? ['Scans:   counted (see "scans")'] : []),
         ...(link.current.offAt ? [`Off at:  ${new Date(link.current.offAt).toISOString()}`] : []),
         ...(link.current.message ? [`Message: ${link.current.message}`] : []),
         ...link.current.routes.map((r, i) => `${i ? '         ' : 'Rules:   '}${JSON.stringify(r)}`),
@@ -177,7 +177,7 @@ async function main() {
       const k = await key(opts);
       const current = await getLink(need(rest[0], 'link ID'));
       if (current?.current.kind === 'locked' && !opts.force) {
-        throw new Error('That link is password protected. Setting a web address would remove the protection; add --force to do it anyway, or edit it at https://permapath.link.');
+        throw new Error(`That link is password protected. Setting a web address would remove the protection; add --force to do it anyway, or edit it at ${EDITOR_URL}`);
       }
       const r = await updateLink(k, rest[0], { destination: need(rest[1], 'URL') });
       return out(`Updated. ${rest[0]} now points to ${r.destination}`, r);
@@ -203,14 +203,14 @@ async function main() {
       if (!opts.json) process.stderr.write('\n');
       return out(cmd === 'lock' ? `Locked ${id}. People need the password to open it.` : `Unlocked ${id}. It now opens without a password.`, r);
     }
-    case 'scans': {
-      const s = await getScans(need(rest[0], 'link ID'));
-      return out([`${s.total} scan${s.total === 1 ? '' : 's'}`, ...s.days.slice(0, 30).map((d) => `  ${d.day}  ${d.n}`)].join('\n'), s);
-    }
+    case 'scans':
+      throw new Error(SCANS_ENDED);
     case 'count': {
-      if (rest[1] !== 'on' && rest[1] !== 'off') throw new Error('Use: count <link-id> on|off');
-      const r = await updateLink(await key(opts), need(rest[0], 'link ID'), { count: rest[1] === 'on' });
-      return out(`Scan counting ${rest[1]} for ${rest[0]}`, r);
+      if (rest[1] === 'on') throw new Error(`${SCANS_ENDED} It can't be turned on.`);
+      if (rest[1] !== 'off') throw new Error(`Use: count <link-id> off (${SCANS_ENDED.toLowerCase()})`);
+      // Any update drops the Count tag, so one plain update turns it off.
+      const r = await updateLink(await key(opts), need(rest[0], 'link ID'), {});
+      return out(`${SCANS_ENDED} Removed the scan counting setting from ${rest[0]}.`, r);
     }
     case 'off-at': {
       const when = need(rest[1], 'date (or "none")');
@@ -231,10 +231,8 @@ async function main() {
       const r = await updateLink(await key(opts), need(rest[0], 'link ID'), { routes, ...(opts.tz ? { tz: opts.tz } : {}) });
       return out(r.routes.length ? `${rest[0]} now has ${r.routes.length} rule${r.routes.length === 1 ? '' : 's'}${r.tz ? ` (times in ${r.tz})` : ''}` : `Removed the rules from ${rest[0]}`, r);
     }
-    case 'suggest': {
-      const r = await suggestFeature({ text: need(rest.join(' '), 'suggestion text'), email: opts.email || '', source: 'cli' });
-      return out('Thanks! Your suggestion was sent to the PermaPath team.', r);
-    }
+    case 'suggest':
+      throw new Error('Suggestions are closed.');
     case 'qr':
       return console.log(opts.plain ? linkQrSvg(need(rest[0], 'link ID')) : await linkQrSvgDesigned(need(rest[0], 'link ID')));
     case undefined:

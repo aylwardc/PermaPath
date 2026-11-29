@@ -15,15 +15,18 @@ test('without a key: read-only tools only', async () => {
   assert.deepEqual(init.result.capabilities, { tools: {} });
   assert.equal(await server.handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
   const list = await server.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ['get_link', 'get_scans', 'get_qr_svg', 'draft_link', 'suggest_feature']);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['get_link', 'get_qr_svg', 'draft_link']);
   const d = await call(server, 'draft_link', { destination: 'https://example.com/menu', name: 'Menu', qr: { label: 'Menu' } });
   const url = new URL(d.structuredContent.url);
-  assert.equal(url.origin, 'https://permapath.link');
+  assert.equal(`${url.origin}${url.pathname}`, 'https://tools.christopheraylward.com/permapath/');
   assert.ok(url.searchParams.has('new'));
   assert.equal(url.searchParams.get('dest'), 'https://example.com/menu');
   assert.deepEqual(JSON.parse(url.searchParams.get('qr')), { label: 'Menu' });
   const e = await call(server, 'draft_link', { link_id: 'a'.repeat(43), destination: 'https://example.com/v2' });
   assert.equal(new URL(e.structuredContent.url).searchParams.get('edit'), 'a'.repeat(43));
+  for (const t of list.result.tools) {
+    assert.doesNotMatch(JSON.stringify(t), /scan count|count_scans|counting|suggest_feature|suggestion|permapath\.link/i, t.name);
+  }
   const r = await call(server, 'create_link', { destination: 'https://example.com/' });
   assert.equal(r.isError, true);
   assert.match(r.content[0].text, /needs a PermaPath key/);
@@ -43,7 +46,7 @@ test('with a key: create, look up, change, list, QR', async () => {
 
     r = await call(server, 'get_link', { link_id: id });
     assert.equal(r.structuredContent.destination, 'https://example.com/menu');
-    assert.equal(r.structuredContent.counting_scans, true);
+    assert.equal(r.structuredContent.counting_scans, undefined);
 
     r = await call(server, 'update_link', { link_id: id, destination: 'https://example.com/menu-v2', off_at: '2030-01-01T00:00:00Z', message: 'Closed' });
     assert.ok(!r.isError, r.content[0].text);
@@ -59,13 +62,14 @@ test('with a key: create, look up, change, list, QR', async () => {
     assert.deepEqual(r.structuredContent.links.map((l) => l.name), ['Menu']);
     r = await call(server, 'get_qr_svg', { link_id: id });
     assert.match(r.content[0].text, /^<svg /);
-    r = await call(server, 'get_scans', { link_id: id });
-    assert.equal(r.structuredContent.total, 0);
+    for (const gone of ['get_scans', 'suggest_feature']) {
+      assert.equal((await server.handle({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: gone, arguments: { link_id: id, text: 'x' } } })).error.code, -32602);
+    }
+    for (const t of (await server.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).result.tools) {
+      assert.doesNotMatch(JSON.stringify(t), /scan count|count_scans|counting|suggest_feature|suggestion|permapath\.link/i, t.name);
+    }
     r = await call(server, 'create_page', { title: 'If you found this bike', text: 'Call 555-0100.' });
     assert.ok(!r.isError && r.structuredContent.pageUrl, r.content[0].text);
-    r = await call(server, 'suggest_feature', { text: 'Let me pick the QR error correction level' });
-    assert.ok(!r.isError, r.content[0].text);
-    assert.deepEqual(fake.suggestions.at(-1), { text: 'Let me pick the QR error correction level', email: '', source: 'mcp' });
     r = await call(server, 'get_link', { link_id: 'x' });
     assert.equal(r.isError, true);
     assert.equal(fake.passedThrough.size, 0, [...fake.passedThrough].join());
